@@ -38,6 +38,7 @@
 features/console/
 ├── console_SPEC.md          # 功能规格
 ├── console_DESIGN.md        # 本设计文档
+├── console_UI.md            # Web UI 设计系统与页面交互规范(原生 JS + vendored uPlot)
 ├── main.go                  # flag 解析/启动/信号处理(镜像 features/web/main.go)
 ├── config.go                # console.yaml 加载与校验
 ├── registry.go              # NodeConfig / NodeState / Registry
@@ -49,7 +50,7 @@ features/console/
 ├── webhook.go               # 可选 webhook 推送(超时 5s、重试 1 次)
 ├── server.go                # HTTP API + UI 路由
 ├── static.go                # //go:embed static
-├── static/                  # index.html / node.html / app.js(无构建步骤)
+├── static/                  # 见 console_UI.md §8:index.html + css/(tokens/base/components)+ js/(api/components/charts/app)+ vendor/(uPlot)
 ├── config_test.go           # 加载/默认值/校验
 ├── probe_test.go            # httptest fixture 快照解析/404
 ├── poller_test.go           # 假节点上线/离线/恢复转变
@@ -189,7 +190,7 @@ type Event struct {
 
 - `{name}` / `{comp}` 进 handler 前校验 `^[a-z0-9_-]+$`(配置侧已校验 name,此处兜底,杜绝路径注入);
 - 透传路由带独立短超时(5s),失败返回 502/503 而非拖死 UI;
-- 前端:两个页面 + 一个 `app.js`,纯 HTML/CSS/JS(fetch 轮询 10s),风格与 web/dfee 的内嵌 SPA 一致,无框架、无构建。
+- 前端:按 [console_UI.md](console_UI.md) 设计系统实现——单 `index.html` + hash 路由四视图(概览/节点详情/事件/设置),纯 HTML/CSS/JS(fetch 轮询 10s)+ vendored uPlot(MIT,单文件)做时序图表;无框架、无构建步骤,与 web/dfee 范式一致。
 
 ### 4.9 启动与生命周期(main.go)
 

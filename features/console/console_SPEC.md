@@ -2,6 +2,8 @@
 
 > **文档定位**:本文档是 console 机队控制台的**功能规格**,描述 MVP(最小可行闭环)做什么、不做什么;架构与实现设计见 [console_DESIGN.md](console_DESIGN.md)。
 >
+> **界面设计**:Web UI 视觉与交互规范见 [console_UI.md](console_UI.md)——深色企业级监控风格,原生 JS + vendored uPlot,无前端构建步骤。
+>
 > **对应代码**:`features/console/`(Go package main,独立二进制 `catmonitor-console`,与主项目同一 Go module,形态对齐 `features/web` / `features/dfee`)。
 >
 > **只读消费**:console 是 daemon snapshot 的**远端只读消费者**——web/dfee 读本机快照文件,console 经 HTTP 拉取多台节点的快照。console 不采集、不评估、不向节点写入任何数据。
