@@ -1,0 +1,198 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"regexp"
+	"time"
+
+	"gopkg.in/yaml.v3"
+)
+
+// nodePattern bounds node names to URL-safe identifiers: they appear as path
+// segments in the console API and UI, so they must never carry separators.
+var nodePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+
+const (
+	defaultListen         = ":19324"
+	defaultInterval       = 15 * time.Second
+	defaultTimeout        = 5 * time.Second
+	defaultOfflineAfter   = 45 * time.Second
+	defaultMaxConcurrency = 16
+	defaultDataDir        = "/var/lib/catmonitor-console"
+	defaultThreshold      = 60
+	defaultExporterPort   = "19320"
+
+	// eventRingCap is the in-memory recent-events ring served by
+	// GET /api/v1/events.
+	eventRingCap = 500
+	// scoreHistoryCap is the per-node health-score ring (240 points ≈ 1h at
+	// the default 15s poll), reserved for Phase 1 trend charts.
+	scoreHistoryCap = 240
+	// failLimit is the consecutive-failure count that transitions a node to
+	// offline (the time-based offline_after may fire earlier).
+	failLimit = 3
+)
+
+// PollConfig controls the pull loop.
+type PollConfig struct {
+	Interval       time.Duration `yaml:"interval"`
+	Timeout        time.Duration `yaml:"timeout"`
+	OfflineAfter   time.Duration `yaml:"offline_after"`
+	MaxConcurrency int           `yaml:"max_concurrency"`
+}
+
+// AlertConfig controls threshold alerting.
+type AlertConfig struct {
+	HealthThreshold int `yaml:"health_threshold"`
+}
+
+// NotifyConfig controls outbound notifications.
+type NotifyConfig struct {
+	WebhookURL string `yaml:"webhook_url"`
+}
+
+// NodeConfig is one statically configured managed node.
+type NodeConfig struct {
+	Name     string            `yaml:"name"`
+	Addr     string            `yaml:"addr"`
+	Interval time.Duration     `yaml:"interval"`
+	Labels   map[string]string `yaml:"labels"`
+}
+
+// ConsoleConfig mirrors configs/console.yaml.
+type ConsoleConfig struct {
+	Listen  string       `yaml:"listen"`
+	Poll    PollConfig   `yaml:"poll"`
+	DataDir string       `yaml:"data_dir"`
+	Alert   AlertConfig  `yaml:"alert"`
+	Notify  NotifyConfig `yaml:"notify"`
+	Nodes   []NodeConfig `yaml:"nodes"`
+}
+
+// DefaultConfig returns the configuration defaults documented in
+// console_SPEC.md §5.
+func DefaultConfig() ConsoleConfig {
+	return ConsoleConfig{
+		Listen:  defaultListen,
+		Poll:    PollConfig{Interval: defaultInterval, Timeout: defaultTimeout, OfflineAfter: defaultOfflineAfter, MaxConcurrency: defaultMaxConcurrency},
+		DataDir: defaultDataDir,
+		Alert:   AlertConfig{HealthThreshold: defaultThreshold},
+		Nodes:   nil,
+	}
+}
+
+// FindConfigPath resolves the config file: explicit flag first, then the
+// working directory, then the platform default location.
+func FindConfigPath(explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	for _, p := range []string{"console.yaml", "/etc/catmonitor/console.yaml"} {
+		if _, err := os.Stat(p); err == nil {
+			return p
+		}
+	}
+	return ""
+}
+
+// LoadConfig reads and validates a console.yaml. Fields left unset keep their
+// defaults (yaml.Unmarshal only overwrites present keys).
+func LoadConfig(path string) (*ConsoleConfig, error) {
+	cfg := DefaultConfig()
+	if path == "" {
+		return nil, fmt.Errorf("no config file found (pass -config)")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read config: %w", err)
+	}
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		return nil, fmt.Errorf("parse config %s: %w", path, err)
+	}
+	normalize(&cfg)
+	if err := validate(&cfg); err != nil {
+		return nil, err
+	}
+	return &cfg, nil
+}
+
+// normalize fills derived fields: the exporter port is appended to node
+// addresses given without one, and missing label maps become empty maps.
+func normalize(cfg *ConsoleConfig) {
+	if cfg.Listen == "" {
+		cfg.Listen = defaultListen
+	}
+	if cfg.DataDir == "" {
+		cfg.DataDir = defaultDataDir
+	}
+	if cfg.Poll.Interval <= 0 {
+		cfg.Poll.Interval = defaultInterval
+	}
+	if cfg.Poll.Timeout <= 0 {
+		cfg.Poll.Timeout = defaultTimeout
+	}
+	if cfg.Poll.OfflineAfter <= 0 {
+		cfg.Poll.OfflineAfter = defaultOfflineAfter
+	}
+	if cfg.Poll.MaxConcurrency <= 0 {
+		cfg.Poll.MaxConcurrency = defaultMaxConcurrency
+	}
+	if cfg.Alert.HealthThreshold <= 0 {
+		cfg.Alert.HealthThreshold = defaultThreshold
+	}
+	for i := range cfg.Nodes {
+		n := &cfg.Nodes[i]
+		if n.Addr != "" && !hasPort(n.Addr) {
+			n.Addr = n.Addr + ":" + defaultExporterPort
+		}
+		if n.Interval == 0 {
+			n.Interval = cfg.Poll.Interval
+		}
+		if n.Labels == nil {
+			n.Labels = map[string]string{}
+		}
+	}
+}
+
+func hasPort(addr string) bool {
+	for i := len(addr) - 1; i >= 0; i-- {
+		if addr[i] == ':' {
+			return true
+		}
+		if addr[i] == '/' || addr[i] == ' ' {
+			return false
+		}
+	}
+	return false
+}
+
+// validate rejects configurations that would misbehave at runtime.
+func validate(cfg *ConsoleConfig) error {
+	if cfg.Poll.Timeout >= cfg.Poll.Interval {
+		return fmt.Errorf("poll.timeout (%s) must be shorter than poll.interval (%s)", cfg.Poll.Timeout, cfg.Poll.Interval)
+	}
+	if cfg.Poll.OfflineAfter < cfg.Poll.Interval {
+		return fmt.Errorf("poll.offline_after (%s) must be >= poll.interval (%s)", cfg.Poll.OfflineAfter, cfg.Poll.Interval)
+	}
+	if cfg.Alert.HealthThreshold < 0 || cfg.Alert.HealthThreshold > 100 {
+		return fmt.Errorf("alert.health_threshold (%d) must be within 0-100", cfg.Alert.HealthThreshold)
+	}
+	seen := map[string]bool{}
+	for _, n := range cfg.Nodes {
+		if !nodePattern.MatchString(n.Name) {
+			return fmt.Errorf("node name %q must match %s", n.Name, nodePattern.String())
+		}
+		if seen[n.Name] {
+			return fmt.Errorf("duplicate node name %q", n.Name)
+		}
+		seen[n.Name] = true
+		if n.Addr == "" {
+			return fmt.Errorf("node %q has no addr", n.Name)
+		}
+		if n.Interval < time.Second {
+			return fmt.Errorf("node %q interval (%s) must be >= 1s", n.Name, n.Interval)
+		}
+	}
+	return nil
+}

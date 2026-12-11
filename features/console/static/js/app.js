@@ -1,0 +1,484 @@
+/* CATMonitor Console — router + page assembly.
+   Hash routes: #/ (overview), #/nodes (table), #/node/<name> (detail),
+   #/events, #/settings. One shared 10s tick re-pulls the current page's
+   data; charts update in place (uPlot setData). */
+
+"use strict";
+
+const app = (() => {
+  const REFRESH_MS = 10000;
+  const content = () => document.getElementById("content");
+  const clockEl = () => document.getElementById("clock");
+  const refreshEl = () => document.getElementById("refresh-label");
+
+  let route = { page: "overview", arg: null };
+  let pageCtrl = null; // { refresh: async () => void, destroy?: () => void }
+  let tickTimer = null;
+  let firstLoad = true;
+
+  /* Routing -------------------------------------------------------------- */
+
+  function parseHash() {
+    const hash = (location.hash || "#/").slice(1);
+    const parts = hash.split("/").filter(Boolean).map(decodeURIComponent);
+    if (parts.length === 0) return { page: "overview", arg: null };
+    if (parts[0] === "node" && parts.length >= 2) return { page: "node", arg: parts[1] };
+    if (["nodes", "events", "settings"].includes(parts[0])) return { page: parts[0], arg: null };
+    return { page: "overview", arg: null };
+  }
+
+  function navigate() {
+    const next = parseHash();
+    if (next.page === route.page && next.arg === route.arg && !firstLoad) return;
+    route = next;
+    firstLoad = false;
+    if (pageCtrl && pageCtrl.destroy) pageCtrl.destroy();
+    pageCtrl = null;
+    ui.clear(content());
+    document.querySelectorAll(".sidebar a").forEach((a) => {
+      const target = a.dataset.route.replace(/^\//, "") || "overview";
+      a.classList.toggle("active", target === route.page || (route.page === "node" && target === "overview"));
+    });
+    pageCtrl = PAGES[route.page](route.arg);
+    tick();
+  }
+
+  function tick() {
+    if (clockEl()) clockEl().textContent = fmt.clockNow();
+    if (pageCtrl && pageCtrl.refresh) pageCtrl.refresh();
+  }
+
+  function start() {
+    window.addEventListener("hashchange", navigate);
+    navigate();
+    tickTimer = setInterval(tick, REFRESH_MS);
+    if (refreshEl()) refreshEl().textContent = `自动刷新 ${REFRESH_MS / 1000}s`;
+  }
+
+  /* Pages -------------------------------------------------------------------- */
+
+  const PAGES = { overview: pageOverview, nodes: pageNodes, node: pageNodeDetail, events: pageEvents, settings: pageSettings };
+
+  /* Overview: KPI row → distribution → node card wall. ----------------------- */
+
+  function pageOverview() {
+    const root = content();
+    const state = { sort: "score", filter: "all" };
+    let lastData = null;
+
+    function render() {
+      ui.clear(root);
+      const f = lastData.fleet;
+      const kpis = [
+        { label: "节点", value: `${f.nodes_online}/${f.nodes_total}`, sub: "在线/总数" },
+        { label: "平均健康分", value: f.avg_score == null ? "—" : Math.round(f.avg_score), crit: false },
+        { label: "Critical", value: f.grade_counts.critical || 0, sub: "健康分低于阈值", crit: true, zeroMute: true },
+        { label: "离线/无数据", value: f.nodes_offline, crit: true, zeroMute: true },
+        { label: "近期事件", value: f.recent_events, sub: "内存环形缓冲" },
+      ];
+      ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
+
+      const distSection = ui.el("div", "section");
+      ui.append(distSection, sectionTitle("机队健康分布", `${f.nodes_total} 台节点`));
+      ui.append(distSection, ui.distBar(f.grade_counts));
+      root.appendChild(distSection);
+
+      const nodesSection = ui.el("div", "section");
+      ui.append(nodesSection, sectionTitle("节点", `${lastData.nodes.length} 台`));
+      const toolbar = ui.el("div", "toolbar");
+      ui.append(toolbar,
+        ui.filterGroup(
+          [
+            { label: "全部", value: "all" }, { label: "告警", value: "warning" },
+            { label: "严重", value: "critical" }, { label: "离线", value: "offline" },
+          ],
+          state.filter,
+          (v) => { state.filter = v; render(); },
+        ),
+        ui.el("span", "spacer"),
+        ui.filterGroup(
+          [
+            { label: "按健康分", value: "score" }, { label: "按名称", value: "name" },
+            { label: "按新鲜度", value: "freshness" },
+          ],
+          state.sort,
+          (v) => { state.sort = v; render(); },
+        ));
+      ui.append(nodesSection, toolbar);
+
+      const filtered = lastData.nodes.filter((n) => {
+        switch (state.filter) {
+          case "warning": return n.grade === "Warning" && n.status === "online";
+          case "critical": return (n.grade === "Critical" || n.score != null && n.score < lastData.config.health_threshold) && n.status === "online";
+          case "offline": return n.status !== "online";
+          default: return true;
+        }
+      });
+      const sorted = filtered.slice().sort((a, b) => {
+        switch (state.sort) {
+          case "name": return a.name.localeCompare(b.name);
+          case "freshness": return (b.staleness_ms || 0) - (a.staleness_ms || 0);
+          default: return (a.score == null ? 999 : a.score) - (b.score == null ? 999 : b.score);
+        }
+      });
+      if (!sorted.length) {
+        ui.append(nodesSection, ui.empty("没有符合条件的节点"));
+      } else {
+        ui.append(nodesSection, ui.nodeGrid(sorted));
+      }
+      root.appendChild(nodesSection);
+    }
+
+    async function refresh() {
+      try {
+        lastData = await API.getJSON("/api/v1/overview");
+        render();
+      } catch (err) {
+        renderError(err);
+      }
+    }
+
+    root.appendChild(ui.skeleton("cards"));
+    return { refresh };
+  }
+
+  /* Nodes: dense sortable table view. ------------------------------------------- */
+
+  function pageNodes() {
+    const root = content();
+    const state = { sortBy: "score", sortDesc: true };
+    let lastData = null;
+
+    function render() {
+      ui.clear(root);
+      ui.append(root, sectionTitle("节点列表", `${lastData.nodes.length} 台`));
+      const rows = lastData.nodes.slice().sort((a, b) => {
+        const key = state.sortBy;
+        let va = a[key], vb = b[key];
+        if (key === "score") { va = a.score == null ? Infinity : a.score; vb = b.score == null ? Infinity : b.score; }
+        if (typeof va === "string") return state.sortDesc ? vb.localeCompare(va) : va.localeCompare(vb);
+        return state.sortDesc ? vb - va : va - vb;
+      });
+      const table = ui.dataTable({
+        columns: [
+          { key: "name", label: "节点", clickable: true },
+          { key: "status", label: "状态", render: (v) => ui.statusBadge(v) },
+          { key: "score", label: "健康分", align: "right" },
+          { key: "grade", label: "等级", render: (v) => gradeBadge(v) },
+          { key: "server_type", label: "类型" },
+          { key: "labels", label: "标签", render: (v) => labelsChips(v) },
+          { key: "staleness_ms", label: "新鲜度", align: "right", render: (v) => ui.el("span", "muted", fmt.ago(v)) },
+        ],
+        rows,
+        sortBy: state.sortBy,
+        sortDesc: state.sortDesc,
+        onSort: (key) => {
+          if (state.sortBy === key) state.sortDesc = !state.sortDesc;
+          else { state.sortBy = key; state.sortDesc = true; }
+          render();
+        },
+        onRowClick: (row) => { location.hash = `#/node/${encodeURIComponent(row.name)}`; },
+      });
+      root.appendChild(table);
+    }
+
+    async function refresh() {
+      try {
+        lastData = await API.getJSON("/api/v1/overview");
+        render();
+      } catch (err) {
+        renderError(err);
+      }
+    }
+
+    root.appendChild(ui.skeleton());
+    return { refresh };
+  }
+
+  /* Node detail: health panel, deductions, collectors, specs, charts. --------- */
+
+  function pageNodeDetail(name) {
+    const root = content();
+    const state = { component: null, chart: null };
+    const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
+
+    async function refresh() {
+      let detail;
+      try {
+        detail = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(name)}`);
+      } catch (err) {
+        if (err.status === 404) {
+          ui.clear(root);
+          ui.append(root, ui.empty(`未知节点:${name}`));
+        } else {
+          renderError(err);
+        }
+        return;
+      }
+      render(detail);
+    }
+
+    function render(detail) {
+      const offline = detail.node.status !== "online";
+      const snap = detail.snapshot;
+      ui.clear(root);
+      if (state.chart) { state.chart.destroy(); state.chart = null; }
+
+      const header = ui.el("div", "detail-header");
+      ui.append(header, ui.el("h2", null, name), ui.statusBadge(detail.node.status));
+      for (const [k, v] of Object.entries(detail.node.labels || {})) {
+        ui.append(header, ui.el("span", "tag", `${k}: ${v}`));
+      }
+      ui.append(header, ui.el("span", "muted", `数据新鲜度 ${fmt.ago(detail.node.staleness_ms)}`));
+      root.appendChild(header);
+
+      if (offline) {
+        ui.append(root, ui.banner(`节点离线(连续拉取失败或数据过期),以下为最后已知数据;部件指标不可按需加载`, false));
+      }
+
+      if (!snap) {
+        ui.append(root, ui.empty("该节点尚无任何快照数据"));
+        return;
+      }
+
+      // Health panel + top deductions.
+      const deductions = [];
+      for (const [comp, cs] of Object.entries(snap.health.components || {})) {
+        for (const d of cs.deductions || []) {
+          deductions.push({ component: comp, rule: d.rule, penalty: d.penalty });
+        }
+      }
+      deductions.sort((a, b) => b.penalty - a.penalty);
+      const panel = ui.healthPanel(snap.health.score, snap.health.grade, snap.health.server_type, "60");
+      const dedCard = ui.el("div", "chart-shell");
+      const dedHead = ui.el("div", "chart-head");
+      ui.append(dedHead,
+        ui.el("span", "chart-title", "扣分明细"),
+        ui.el("span", "chart-sub", `共 ${deductions.length} 条 · Top 10`));
+      ui.append(dedCard, dedHead, ui.deductionList(deductions.slice(0, 10)));
+      const grid = ui.el("div", "detail-grid");
+      ui.append(grid, panel, dedCard);
+      root.appendChild(grid);
+
+      // Per-component scores.
+      const compRows = Object.entries(snap.health.components || {}).map(([comp, cs]) => ({
+        component: comp, score: cs.score, max: cs.max, deductions: (cs.deductions || []).length,
+      }));
+      if (compRows.length) {
+        const compSection = ui.el("div", "section");
+        ui.append(compSection, sectionTitle("部件得分", "满分为各部件权重"));
+        ui.append(compSection, ui.dataTable({
+          columns: [
+            { key: "component", label: "部件" },
+            { key: "score", label: "得分", align: "right" },
+            { key: "max", label: "满分", align: "right" },
+            { key: "deductions", label: "扣分规则数", align: "right" },
+          ],
+          rows: compRows,
+        }));
+        root.appendChild(compSection);
+      }
+
+      // Collectors.
+      const collSection = ui.el("div", "section");
+      ui.append(collSection, sectionTitle("采集器", `${snap.collectors.length} 个`));
+      ui.append(collSection, ui.dataTable({
+        columns: [
+          { key: "name", label: "名称" },
+          { key: "component", label: "部件" },
+          { key: "priority", label: "优先级" },
+          { key: "interval", label: "周期" },
+          { key: "enabled", label: "启用", render: (v) => ui.el("span", v ? "badge ok" : "badge off", v ? "是" : "否") },
+        ],
+        rows: snap.collectors,
+      }));
+      root.appendChild(collSection);
+
+      // System specs.
+      const specsSection = ui.el("div", "section");
+      ui.append(specsSection, sectionTitle("系统规格", "daemon 启动时采集"));
+      ui.append(specsSection, ui.specsList(snap.system_specs));
+      root.appendChild(specsSection);
+
+      // Component metrics with on-demand charts.
+      const chartSection = ui.el("div", "section");
+      ui.append(chartSection, sectionTitle("部件指标", "切换部件按需加载"));
+      const available = COMPONENTS.filter((c) => (snap.intervals_ms || {})[c] != null || compRows.some((r) => r.component === c));
+      const tabItems = available.map((c) => ({ key: c, label: c.toUpperCase() }));
+      if (tabItems.length) {
+        if (!state.component || !available.includes(state.component)) state.component = tabItems[0].key;
+        ui.append(chartSection, ui.tabs(tabItems, state.component, (key) => {
+          state.component = key;
+          render(detail); // re-render is cheap and keeps state consistent
+        }));
+        const chartArea = ui.el("div");
+        ui.append(chartArea, ui.skeleton("chart"));
+        ui.append(chartSection, chartArea);
+        root.appendChild(chartSection);
+        loadComponentChart(chartArea, name, state.component, snap, offline);
+      }
+    }
+
+    async function loadComponentChart(area, nodeName, component, snap, offline) {
+      if (offline) {
+        ui.clear(area);
+        ui.append(area, ui.banner("节点离线,部件指标不可按需加载", false));
+        return;
+      }
+      let comp;
+      try {
+        comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/${component}`);
+      } catch (err) {
+        ui.clear(area);
+        ui.append(area, ui.empty(err.status === 503 ? "节点离线,无法拉取部件指标" : `拉取失败:${err.message}`));
+        return;
+      }
+      ui.clear(area);
+      const intervalMs = (snap.intervals_ms || {})[component] || 3000;
+      const series = historyToSeries(comp, intervalMs);
+      if (!series.length) {
+        ui.append(area, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
+        return;
+      }
+      const shell = ui.el("div", "chart-shell");
+      ui.append(area, shell);
+      const span = `${series[0].points.length} 点 · 约 ${Math.round(series[0].points.length * intervalMs / 1000)}s`;
+      state.chart = charts.renderChart(shell, {
+        title: `${component.toUpperCase()} 指标`,
+        sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
+        range: span,
+        series,
+      });
+    }
+
+    root.appendChild(ui.skeleton());
+    return {
+      refresh,
+      destroy() { if (state.chart) state.chart.destroy(); },
+    };
+  }
+
+  function historyToSeries(comp, intervalMs) {
+    // uPlot's time scale consumes epoch SECONDS; history rings are values-only
+    // so timestamps are synthesized backwards from now at the component cadence.
+    const nowSec = Date.now() / 1000;
+    const intervalSec = intervalMs / 1000;
+    const series = [];
+    for (const [key, values] of Object.entries(comp.history || {})) {
+      if (!values || !values.length) continue;
+      const points = values.map((v, i) => [nowSec - (values.length - 1 - i) * intervalSec, v]);
+      series.push({ label: key, points });
+    }
+    return series;
+  }
+
+  /* Events page ------------------------------------------------------------------- */
+
+  function pageEvents() {
+    const root = content();
+    const state = { filter: "all" };
+
+    function render(events) {
+      ui.clear(root);
+      ui.append(root, sectionTitle("事件", `最近 ${events.length} 条 · 转变触发`));
+      const toolbar = ui.el("div", "toolbar");
+      ui.append(toolbar, ui.filterGroup(
+        [
+          { label: "全部", value: "all" }, { label: "离线", value: "node_offline" },
+          { label: "恢复上线", value: "node_back_online" }, { label: "进入告警", value: "node_critical" },
+          { label: "健康恢复", value: "node_recovered" },
+        ],
+        state.filter,
+        (v) => { state.filter = v; render(lastEvents); },
+      ));
+      root.appendChild(toolbar);
+      const filtered = state.filter === "all" ? events : events.filter((e) => e.type === state.filter);
+      root.appendChild(ui.timeline(filtered));
+    }
+
+    let lastEvents = [];
+
+    async function refresh() {
+      try {
+        const data = await API.getJSON("/api/v1/events?n=200");
+        lastEvents = data.events || [];
+        render(lastEvents);
+      } catch (err) {
+        renderError(err);
+      }
+    }
+
+    root.appendChild(ui.skeleton());
+    return { refresh };
+  }
+
+  /* Settings page ------------------------------------------------------------------- */
+
+  function pageSettings() {
+    const root = content();
+
+    async function refresh() {
+      let ov;
+      try {
+        ov = await API.getJSON("/api/v1/overview");
+      } catch (err) {
+        renderError(err);
+        return;
+      }
+      ui.clear(root);
+      ui.append(root, sectionTitle("设置", "MVP 为只读展示,配置经 console.yaml 修改"));
+      const cfg = ov.config;
+      ui.append(root, ui.dataTable({
+        columns: [{ key: "k", label: "配置项" }, { key: "v", label: "值", render: (v, row) => ui.el("span", "mono", v) }],
+        rows: [
+          { k: "轮询周期", v: `${cfg.poll_interval_ms} ms` },
+          { k: "拉取超时", v: `${cfg.poll_timeout_ms} ms` },
+          { k: "离线判定窗口", v: `${cfg.offline_after_ms} ms` },
+          { k: "并发上限", v: String(cfg.max_concurrency) },
+          { k: "健康告警阈值", v: String(cfg.health_threshold) },
+          { k: "数据目录", v: cfg.data_dir },
+          { k: "节点数", v: String(cfg.node_count) },
+        ],
+      }));
+    }
+
+    root.appendChild(ui.skeleton());
+    return { refresh };
+  }
+
+  /* Shared helpers ------------------------------------------------------------------ */
+
+  function sectionTitle(title, sub) {
+    const h = ui.el("div", "section-title");
+    ui.append(h, ui.el("span", null, title));
+    if (sub) ui.append(h, ui.el("span", "sub", sub));
+    return h;
+  }
+
+  function gradeBadge(grade) {
+    const cls = ui.gradeClass(grade);
+    return ui.el("span", `badge ${cls || "off"}`, grade || "无数据");
+  }
+
+  function labelsChips(labels) {
+    const span = ui.el("span");
+    const values = Object.values(labels || {});
+    if (!values.length) return ui.el("span", "muted", "—");
+    for (const v of values.slice(0, 3)) ui.append(span, ui.el("span", "tag", v));
+    return span;
+  }
+
+  function renderError(err) {
+    const root = content();
+    const banner = ui.banner(`数据拉取失败:${err.message}(将自动重试)`, true);
+    if (root.firstChild && root.firstChild.classList && root.firstChild.classList.contains("banner")) {
+      root.replaceChild(banner, root.firstChild);
+    } else {
+      root.insertBefore(banner, root.firstChild);
+    }
+  }
+
+  return { start };
+})();
+
+app.start();

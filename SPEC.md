@@ -51,7 +51,8 @@ CATMonitor 由采集核心与特性层组成。特性层各模块独立成包，
 | `features/snapshot` | Snapshot 统一生产：daemon 唯一生产 per-component `snapshot_<comp>.json` + 全局 `snapshot.json`（health/collectors/intervals/system_specs），只读特性消费快照 | [DESIGN.md](DESIGN.md) §6 |
 | `features/web` | Web 仪表盘二进制：**只读消费** snapshot，概览页 + 部件详情页 + 趋势 + 设备规格；同一 `:19322` listener 的 `/stress/` 页面通过 daemon control socket 查询/控制可靠性压测 | [Web_SPEC.md](features/web/Web_SPEC.md) |
 | `features/dfee` | 能效监控独立二进制：**只读消费** snapshot，能效指标过滤 + CPU 利用率推导 + 网络差值 + CSV 落盘，交互式实时图表 + **内置 Prometheus exporter（`:9333/metrics`）** 将 snapshot 映射为 `node_*`/`dsmi_*`/`ipmi_*`/`static_*` 格式 | [dfee_SPEC.md](features/dfee/dfee_SPEC.md) |
-| `features/exporter` | Prometheus 导出：CachingStorage 包装存储 + `/metrics` 端点 + 健康端点 | [exporter_SPEC.md](features/exporter/exporter_SPEC.md) |
+| `features/exporter` | Prometheus 导出：CachingStorage 包装存储 + `/metrics` 端点 + 健康端点；`/snapshot` 只读快照端点 | [exporter_SPEC.md](features/exporter/exporter_SPEC.md) |
+| `features/console` | 机队控制台：`catmonitor-console` 二进制汇总多节点（静态节点表拉取快照），机队总览/节点详情/离线检测/转变式告警 + 事件 API（`:19324`） | [console_SPEC.md](features/console/console_SPEC.md) |
 | `features/faultsub` | 故障订阅推送：NPU 故障判定（卡掉线/健康状态/错误码/HBM UCE/RoCE 链路） + HTTP Webhook 推送 + 订阅/快照/事件 REST API | [faultsub_SPEC.md](features/faultsub/faultsub_SPEC.md) |
 | `features/stragglerout` | 落后节点 KPI 输出：NPU KPI 时序按"每时刻×每卡"聚合追加写日级 JSONL，供 straggler 慢节点检测器消费 | [stragglerout_SPEC.md](features/stragglerout/stragglerout_SPEC.md) |
 | `features/stress` | 可靠性压测：daemon 唯一作业 Controller（`/run/catmonitor/control.sock`），经 Docker Executor 调用 workload 容器内 STREAM/HPL/HPCG/NPU Burn 插件；CLI/Web 查询、启动与取消；结果不计入健康总分 | [STRESS_SPEC.md](features/stress/STRESS_SPEC.md) |

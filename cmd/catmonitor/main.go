@@ -310,8 +310,15 @@ func runDaemon() {
 	scheduler := collector.NewScheduler(collector.DefaultRegistry, sink, logger)
 	scheduler.SetFilter(metrics.Filter)
 
-	// Prometheus exporter endpoint
-	go exporter.ServeMetrics(":19320", cacheStore, logger)
+	// Prometheus exporter endpoint. When snapshot production is enabled the
+	// same listener also serves the snapshot files read-only (GET /snapshot,
+	// GET /snapshot/<component>) for remote consumers such as
+	// catmonitor-console; otherwise no snapshot routes are registered.
+	exporterSnapshotDir := ""
+	if cfg.Snapshot.Enabled {
+		exporterSnapshotDir = cfg.Snapshot.Dir
+	}
+	go exporter.ServeMetrics(":19320", cacheStore, exporterSnapshotDir, logger)
 
 	scheduler.Start(ctx, collectorCfgs)
 

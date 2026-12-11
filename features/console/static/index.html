@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CATMonitor Console</title>
+<link rel="stylesheet" href="/static/css/tokens.css">
+<link rel="stylesheet" href="/static/css/base.css">
+<link rel="stylesheet" href="/static/css/components.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="topbar-brand">
+      <span class="logo" aria-hidden="true"></span>
+      CATMonitor&nbsp;<em>Console</em>
+    </div>
+    <div class="topbar-right">
+      <span class="topbar-refresh" id="refresh-indicator" title="自动刷新间隔">
+        <span id="refresh-label">—</span>
+      </span>
+      <span class="topbar-clock" id="clock">--:--:--</span>
+    </div>
+  </header>
+  <div class="layout">
+    <nav class="sidebar" id="sidebar">
+      <a href="#/" data-route="/">
+        <span class="nav-icon">◫</span><span class="nav-label">概览</span>
+      </a>
+      <a href="#/nodes" data-route="/nodes">
+        <span class="nav-icon">▤</span><span class="nav-label">节点</span>
+      </a>
+      <a href="#/events" data-route="/events">
+        <span class="nav-icon">⚡</span><span class="nav-label">事件</span>
+      </a>
+      <a href="#/settings" data-route="/settings">
+        <span class="nav-icon">⚙</span><span class="nav-label">设置</span>
+      </a>
+    </nav>
+    <main class="main" id="main">
+      <div class="main-inner" id="content">
+        <div class="empty-state">加载中…</div>
+      </div>
+    </main>
+  </div>
+</div>
+<script src="/static/vendor/uplot.iife.min.js"></script>
+<script src="/static/js/api.js"></script>
+<script src="/static/js/components.js"></script>
+<script src="/static/js/charts.js"></script>
+<script src="/static/js/app.js"></script>
+</body>
+</html>
