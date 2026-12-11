@@ -250,8 +250,10 @@ type Event struct {
 | Notifier | JSONL + webhook | Slack/邮件等(faultsub Dispatcher 风格插件化) |
 | FleetStore | 内存 latest + score 环 | 历史持久化(可选 SQLite)、fleet 级 `/metrics` 出口(`catmonitor_fleet_node_health{node=...}`) |
 | NodeConfig.Labels | 配置静态值 | 分组聚合视图(Phase 1:cluster/room 摘要卡) |
-| 线格式 | snapshot JSON(宽容未知字段) | 后续可选:GlobalSnapshot 加 `version` 字段或响应头 |
+| 线格式 | snapshot JSON(宽容未知字段) | 后续可选:GlobalSnapshot 加 `version` 字段或响应头;Phase 2 push 上行候选 OTLP/HTTP JSON 编码(标准库可收、零 SDK,落地前单独评估) |
 | 事件模型 | 4 类转变事件 | faultsub FaultEvent 流(Phase 1 汇入同一事件时间线) |
+| OTel 生态 | console 自身不实现 OTLP | 兼容经部署层获得:otelcol(Prometheus receiver)抓 fleet `/metrics` 转 OTLP,对接 OTel 原生后端(见 SPEC §4 非目标表) |
+| 采样对齐 | 不涉及(MVP 仅展示各节点最新态) | Phase 3 同侪对比前提:统一 interval 配置(同频)+ 节点 NTP(时间戳可信)+ 分析时容差窗口对齐;不做广播式同步采样(见 SPEC §6) |
 
 ## 10. 落地清单(实现 PR 时同步)
 

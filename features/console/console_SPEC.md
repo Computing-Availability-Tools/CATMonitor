@@ -124,6 +124,7 @@ daemon exporter(`:19320`)新增两个**只读**路由,直接回传 snapshot 文�
 | 不做 | 理由/归属 |
 |------|----------|
 | 时序库/长期历史存储 | 交给 Prometheus 生态(Phase 1 提供 fleet 级 `/metrics` 出口) |
+| 自建 OTel/OTLP 采集链路 | OTel 生态兼容经部署层获得(部署 otelcol 抓 `/metrics` 转 OTLP 即可对接 OTel 原生后端);CATMonitor 保持"仅 yaml.v3"零依赖 |
 | 节点自动注册/发现 | Phase 2(token 自注册 + 心跳,与拉模式共存) |
 | 认证/RBAC | 内网部署假设,同 web/dfee 现状;文档警告不得暴露公网 |
 | 故障事件接入 | Phase 1(console 注册为节点 faultsub webhook 订阅者) |
@@ -175,7 +176,12 @@ nodes:                                  # 静态节点表
 | 阶段 | 主题 | 内容 |
 |------|------|------|
 | Phase 1 | 实时性与趋势 | faultsub 事件订阅(实时故障时间线)、fleet 级 `/metrics` 出口(供外部 Prometheus/Grafana)、健康分趋势图(score 历史环已就位)、labels 分组视图、CSV 导出 |
-| Phase 2 | 注册与历史 | 节点自注册 + 心跳(token,`mode: pull\|push` 共存)、console 认证、历史持久化(可选 SQLite)、可用性报表(离线率/uptime) |
+| Phase 2 | 注册与历史 | 节点自注册 + 心跳(token,`mode: pull\|push` 共存)、console 认证、历史持久化(可选 SQLite)、可用性报表(离线率/uptime)、OTLP/JSON 上行(可选:push 模式线格式标准化候选,OTLP/HTTP JSON 编码标准库可实现、零 SDK,落地前单独评估) |
 | Phase 3 | 智能 | MCP server(Agent 自然语言查询机队健康)、跨节点同侪对比(机队级"灰色故障")、事件关联 incident |
 
 > 每阶段独立成期,不阻塞 MVP 交付;接口接缝(Probe/Registry/Notifier)见 [console_DESIGN.md](console_DESIGN.md) §9。
+
+> **Phase 3 采样对齐前提**(外部评审输入,2026-12):跨节点同侪对比依赖采样对齐策略——
+> ① **同频**:全网下发统一 feature/interval 配置(每组件 cadence 本就从 metrics.yaml 集中推导,统一配置即全网同频);
+> ② **时间戳可信**:节点须运行 NTP(严苛故障时刻还原场景再评估 PTP);
+> ③ **同相不硬追**:不做广播式同步采样(需 push 控制通道,重且仍为近似),分析时按容差窗口对齐(如 2s 内取最近值)。
