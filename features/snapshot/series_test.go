@@ -192,6 +192,26 @@ func TestUpdateHistorySplitNestedChips(t *testing.T) {
 	}
 }
 
+// splitTrim normalizes split values so metrics whose label formats differ
+// join one device dimension: "/dev/sda" (space_usage) and "sda" (iops) both
+// land on the "sda" device.
+func TestUpdateHistorySplitTrim(t *testing.T) {
+	h := NewHistory(60)
+	hist := h.Update([]collector.Metric{
+		metric("disk", "space_usage", 50, map[string]string{"device": "/dev/sda", "mount_point": "/"}),
+		metric("disk", "iops", 100, map[string]string{"device": "sda", "direction": "read"}),
+		metric("network", "throughput", 5000, map[string]string{"interface": "eth0", "direction": "rx"}),
+	})
+	for _, k := range []string{"disk_space_usage@sda", "disk_iops@sda", "network_throughput@eth0"} {
+		if _, ok := hist[k]; !ok {
+			t.Errorf("history[%q] not produced", k)
+		}
+	}
+	if _, ok := hist["disk_space_usage@/dev/sda"]; ok {
+		t.Error("splitTrim must strip the /dev/ prefix from split keys")
+	}
+}
+
 func TestUpdateHistoryV02Metrics(t *testing.T) {
 	h := NewHistory(60)
 	metrics := []collector.Metric{

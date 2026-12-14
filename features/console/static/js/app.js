@@ -410,7 +410,7 @@ const app = (() => {
         if (fits) {
           nextByChart.forEach(({ entry, chartSeries, meta }) => {
             entry.ctrl.setData(chartSeries.map((s) => ({
-              label: chartSeriesLabel(s, meta),
+              label: chartSeriesLabel(s, meta, comp.component),
               points: s.points,
             })));
           });
@@ -434,9 +434,25 @@ const app = (() => {
       return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
     }
 
-    function chartSeriesLabel(s, meta) {
+    // Device filter label prefix per component (NPU/GPU cards, disks,
+    // network interfaces); other components show the raw device id.
+    function deviceLabelPrefix(component) {
+      switch (component) {
+        case "npu": case "gpu": return "卡";
+        case "disk": return "盘";
+        case "network": return "口";
+        default: return "";
+      }
+    }
+
+    function deviceLabel(component, id) {
+      const prefix = deviceLabelPrefix(component);
+      return prefix ? `${prefix} ${id}` : id;
+    }
+
+    function chartSeriesLabel(s, meta, component) {
       if (s.chip != null) return `芯片 ${s.chip}`;
-      if (s.card != null) return `卡 ${s.card}`;
+      if (s.card != null) return deviceLabel(component, s.card);
       return meta.label;
     }
 
@@ -458,7 +474,7 @@ const app = (() => {
         .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
       if (cards.length) {
         const filter = ui.filterGroup(
-          [{ label: "全部", value: "all" }, ...cards.map((c) => ({ label: `卡 ${c}`, value: c }))],
+          [{ label: "全部", value: "all" }, ...cards.map((c) => ({ label: deviceLabel(comp.component, c), value: c }))],
           state.cardFilter || "all",
           (v) => { state.cardFilter = v; renderCharts(container, comp, intervalMs); },
         );
@@ -488,7 +504,7 @@ const app = (() => {
           sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
           range: `${chartSeries[0].points.length} 点 · ${spanLabel}`,
           unit: meta.unit,
-          series: chartSeries.map((s) => ({ label: chartSeriesLabel(s, meta), points: s.points })),
+          series: chartSeries.map((s) => ({ label: chartSeriesLabel(s, meta, comp.component), points: s.points })),
         });
         state.chartCtrls.push({ key: baseKey, count: chartSeries.length, ctrl });
       }

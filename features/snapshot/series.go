@@ -31,6 +31,10 @@ type seriesSpec struct {
 	// render "all" at the split level (one line per device) and reveal the
 	// nested level inside a device view.
 	split2 string
+	// splitTrim optionally strips this prefix from split values before they
+	// become part of the series key, so metrics whose label formats differ
+	// ("/dev/sda" vs "sda") join one device dimension.
+	splitTrim string
 }
 
 // TrackedSeries is the single place to extend which metrics get trend history.
@@ -40,10 +44,10 @@ var TrackedSeries = []seriesSpec{
 	{component: "cpu", name: "load_average", labelKey: "interval", labelVal: "1m", key: "cpu_load_average", mode: 0},
 	{component: "memory", name: "usage", key: "memory_usage", mode: 0},
 	{component: "memory", name: "swap_usage", key: "memory_swap_usage", mode: 0},
-	{component: "disk", name: "space_usage", labelKey: "device", labelPrefix: "/dev/", key: "disk_space_usage", mode: 1},
-	{component: "gpu", name: "utilization", key: "gpu_utilization", mode: 1},
-	{component: "gpu", name: "memory_usage", key: "gpu_memory_usage", mode: 1},
-	{component: "gpu", name: "temperature", key: "gpu_temperature", mode: 1},
+	{component: "disk", name: "space_usage", labelKey: "device", labelPrefix: "/dev/", key: "disk_space_usage", mode: 1, split: "device", splitTrim: "/dev/"},
+	{component: "gpu", name: "utilization", key: "gpu_utilization", mode: 1, split: "gpu_id"},
+	{component: "gpu", name: "memory_usage", key: "gpu_memory_usage", mode: 1, split: "gpu_id"},
+	{component: "gpu", name: "temperature", key: "gpu_temperature", mode: 1, split: "gpu_id"},
 	{component: "npu", name: "utilization", key: "npu_utilization", mode: 1, split: "npu_id", split2: "chip_id"},
 	{component: "npu", name: "temperature", key: "npu_temperature", mode: 1, split: "npu_id", split2: "chip_id"},
 	{component: "npu", name: "memory_usage", key: "npu_memory_usage", mode: 1, split: "npu_id", split2: "chip_id"},
@@ -56,12 +60,12 @@ var TrackedSeries = []seriesSpec{
 	{component: "memory", name: "swap_in", key: "memory_swap_in", mode: 0},
 	{component: "memory", name: "fragmentation", key: "memory_fragmentation", mode: 1},
 	{component: "disk", name: "io_wait", key: "disk_io_wait", mode: 0},
-	{component: "disk", name: "iops", key: "disk_iops", mode: 1},
-	{component: "disk", name: "throughput", key: "disk_throughput", mode: 1},
-	{component: "network", name: "throughput", key: "network_throughput", mode: 1},
-	{component: "network", name: "packet_count", key: "network_packet_count", mode: 1},
-	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_err", key: "network_error_packets", mode: 1},
-	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_drop", key: "network_dropped_packets", mode: 1},
+	{component: "disk", name: "iops", key: "disk_iops", mode: 1, split: "device", splitTrim: "/dev/"},
+	{component: "disk", name: "throughput", key: "disk_throughput", mode: 1, split: "device", splitTrim: "/dev/"},
+	{component: "network", name: "throughput", key: "network_throughput", mode: 1, split: "interface"},
+	{component: "network", name: "packet_count", key: "network_packet_count", mode: 1, split: "interface"},
+	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_err", key: "network_error_packets", mode: 1, split: "interface"},
+	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_drop", key: "network_dropped_packets", mode: 1, split: "interface"},
 }
 
 // StaticMetricNames is the set of metric names the collectors emit once at
@@ -173,6 +177,9 @@ func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 			v, ok := m.Labels[spec.split]
 			if !ok || v == "" {
 				continue // cannot join a per-device series
+			}
+			if spec.splitTrim != "" {
+				v = strings.TrimPrefix(v, spec.splitTrim)
 			}
 			acc(splitFound, &splitOrder, v, m.Value)
 			if spec.split2 == "" {
