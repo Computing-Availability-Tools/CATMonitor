@@ -404,43 +404,32 @@ const app = (() => {
       }
     }
 
-    // renderCharts builds one chart shell per metric series into container,
-    // plus a hardware-specs block for this component's identity metrics.
+    // renderCharts builds one chart shell per metric series into container.
     function renderCharts(container, comp, intervalMs) {
       ui.clear(container);
       destroyCharts();
       const series = historyToSeries(comp, intervalMs);
       if (!series.length) {
         ui.append(container, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
-      } else {
-        const grid = ui.el("div", "chart-grid");
-        for (const s of series) {
-          const meta = seriesMeta(s.label);
-          const shell = ui.el("div", "chart-shell");
-          ui.append(grid, shell);
-          const spanSec = Math.round(s.points.length * intervalMs / 1000);
-          const spanLabel = spanSec >= 60 ? `约 ${Math.round(spanSec / 60)} 分钟` : `约 ${spanSec} 秒`;
-          const ctrl = charts.renderChart(shell, {
-            title: meta.label,
-            sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
-            range: `${s.points.length} 点 · ${spanLabel}`,
-            series: [s],
-            unit: meta.unit,
-          });
-          state.chartCtrls.push({ key: s.label, ctrl });
-        }
-        ui.append(container, grid);
+        return;
       }
-
-      // Component identity/specs (npu_info, disk_info, net_info, cpu statics...)
-      if (comp.specs && comp.specs.length) {
-        const specsSection = ui.el("div", "chart-specs");
-        ui.append(specsSection, ui.el("div", "section-title", "")).appendChild(
-          ui.el("span", null, "设备规格"));
-        specsSection.firstChild.appendChild(ui.el("span", "sub", `${comp.specs.length} 项`));
-        ui.append(specsSection, ui.specsList(comp.specs));
-        ui.append(container, specsSection);
+      const grid = ui.el("div", "chart-grid");
+      for (const s of series) {
+        const meta = seriesMeta(s.label);
+        const shell = ui.el("div", "chart-shell");
+        ui.append(grid, shell);
+        const spanSec = Math.round(s.points.length * intervalMs / 1000);
+        const spanLabel = spanSec >= 60 ? `约 ${Math.round(spanSec / 60)} 分钟` : `约 ${spanSec} 秒`;
+        const ctrl = charts.renderChart(shell, {
+          title: meta.label,
+          sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
+          range: `${s.points.length} 点 · ${spanLabel}`,
+          series: [s],
+          unit: meta.unit,
+        });
+        state.chartCtrls.push({ key: s.label, ctrl });
       }
+      ui.append(container, grid);
     }
 
     function destroyCharts() {

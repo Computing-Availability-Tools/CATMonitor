@@ -267,9 +267,6 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 /* Secondary label info under an identity spec's main value. */
 .spec-extra { font-size: 11px; color: var(--text-muted); font-weight: 400; margin-top: 2px; }
 
-/* Per-component specs block under the chart grid. */
-.chart-specs { margin-top: var(--sp-4); }
-
 /* Chart shell ----------------------------------------------------------- */
 
 .chart-shell {
