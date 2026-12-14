@@ -73,6 +73,13 @@ var TrackedSeries = []seriesSpec{
 	{component: "network", name: "packet_count", key: "network_packet_count", mode: 1, split: "interface"},
 	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_err", key: "network_error_packets", mode: 1, split: "interface"},
 	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_drop", key: "network_dropped_packets", mode: 1, split: "interface"},
+	// Chassis (BMC via ipmitool): inlet/outlet temperatures feed the chassis
+	// health rules, power and fan speed are facility-relevant. Fans split by
+	// the fan id label.
+	{component: "chassis", name: "inlet_temp", key: "chassis_inlet_temp", mode: 1},
+	{component: "chassis", name: "outlet_temp", key: "chassis_outlet_temp", mode: 1},
+	{component: "chassis", name: "power", key: "chassis_power", mode: 1},
+	{component: "chassis", name: "fan_speed", key: "chassis_fan_speed", mode: 1, split: "fan"},
 }
 
 // StaticMetricNames is the set of metric names the collectors emit once at

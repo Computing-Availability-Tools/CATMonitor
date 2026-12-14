@@ -468,12 +468,13 @@ const app = (() => {
     }
 
     // Device filter label prefix per component (NPU/GPU cards, disks,
-    // network interfaces); other components show the raw device id.
+    // network interfaces, chassis fans); other components show the raw id.
     function deviceLabelPrefix(component) {
       switch (component) {
         case "npu": case "gpu": return "卡";
         case "disk": return "盘";
         case "network": return "网口";
+        case "chassis": return "风扇";
         default: return "";
       }
     }
@@ -607,6 +608,7 @@ const app = (() => {
     gpu: ["gpu_utilization", "gpu_memory_usage", "gpu_temperature"],
     npu: ["npu_utilization", "npu_temperature", "npu_memory_usage", "npu_power_draw"],
     network: ["network_throughput", "network_packet_count", "network_error_packets", "network_dropped_packets"],
+    chassis: ["chassis_inlet_temp", "chassis_outlet_temp", "chassis_power", "chassis_fan_speed"],
   };
 
   // Series display names + units for the per-metric charts (keys follow
@@ -635,6 +637,10 @@ const app = (() => {
     network_packet_count: { label: "网络包速率" },
     network_error_packets: { label: "网络错误包" },
     network_dropped_packets: { label: "网络丢包" },
+    chassis_inlet_temp: { label: "进风口温度", unit: "°C" },
+    chassis_outlet_temp: { label: "出风口温度", unit: "°C" },
+    chassis_power: { label: "整机功耗", unit: "W" },
+    chassis_fan_speed: { label: "风扇转速", unit: "RPM" },
   };
 
   function seriesMeta(key) {

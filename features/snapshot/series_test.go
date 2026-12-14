@@ -48,6 +48,7 @@ func TestTrackedSeriesInvariants(t *testing.T) {
 		"memory_fragmentation", "memory_swap_in",
 		"disk_iops", "disk_throughput", "disk_read_latency", "disk_write_latency",
 		"network_throughput", "network_packet_count", "network_error_packets", "network_dropped_packets",
+		"chassis_inlet_temp", "chassis_outlet_temp", "chassis_power", "chassis_fan_speed",
 	} {
 		if !seen[want] {
 			t.Errorf("v0.2.0 series %q missing from TrackedSeries", want)
