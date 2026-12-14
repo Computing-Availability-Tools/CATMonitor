@@ -563,6 +563,8 @@ const app = (() => {
     disk_io_wait: { label: "磁盘 I/O Wait", unit: "%" },
     disk_iops: { label: "磁盘 IOPS" },
     disk_throughput: { label: "磁盘吞吐" },
+    disk_read_latency: { label: "磁盘读延迟", unit: "ms" },
+    disk_write_latency: { label: "磁盘写延迟", unit: "ms" },
     gpu_utilization: { label: "GPU 利用率", unit: "%" },
     gpu_memory_usage: { label: "GPU 显存使用率", unit: "%" },
     gpu_temperature: { label: "GPU 温度", unit: "°C" },

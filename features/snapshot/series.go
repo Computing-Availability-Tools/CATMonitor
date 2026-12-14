@@ -62,6 +62,10 @@ var TrackedSeries = []seriesSpec{
 	{component: "disk", name: "io_wait", key: "disk_io_wait", mode: 0},
 	{component: "disk", name: "iops", key: "disk_iops", mode: 1, split: "device", splitTrim: "/dev/"},
 	{component: "disk", name: "throughput", key: "disk_throughput", mode: 1, split: "device", splitTrim: "/dev/"},
+	// Per-device service time (iostat r_await/w_await): the per-disk answer
+	// to "which disk is slow" that the system-wide io_wait cannot give.
+	{component: "disk", name: "read_latency", key: "disk_read_latency", mode: 1, split: "device", splitTrim: "/dev/"},
+	{component: "disk", name: "write_latency", key: "disk_write_latency", mode: 1, split: "device", splitTrim: "/dev/"},
 	{component: "network", name: "throughput", key: "network_throughput", mode: 1, split: "interface"},
 	{component: "network", name: "packet_count", key: "network_packet_count", mode: 1, split: "interface"},
 	{component: "network", name: "error_count", labelKey: "type", labelSuffix: "_err", key: "network_error_packets", mode: 1, split: "interface"},
