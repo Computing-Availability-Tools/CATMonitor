@@ -414,7 +414,7 @@ const app = (() => {
         const fresh = historyToSeries(comp, intervalMs);
         const nextByChart = state.chartCtrls.map((entry) => {
           const entries = fresh.filter((s) => s.baseKey === entry.key);
-          const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all");
+          const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all", ifaceStatus);
           if (chartSeries.length !== entry.count) fits = false;
           const meta = seriesMeta(entry.key);
           return { entry, chartSeries, meta };
@@ -435,11 +435,15 @@ const app = (() => {
     // Level selection for one metric group by the chart's filter value:
     // "all" draws one line per card (card-level series; metrics without
     // splits fall back to the aggregate), "c:<card>" the card line, and
-    // "s:<card>.<chip>" a single chip line (dual-chip cards).
-    function selectChartSeries(entries, filterValue) {
+    // "s:<card>.<chip>" a single chip line (dual-chip cards). For
+    // components with an interface status map, "all" skips down interfaces.
+    function selectChartSeries(entries, filterValue, ifaceStatus) {
       if (!filterValue || filterValue === "all") {
         const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
-        return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
+        const visible = ifaceStatus
+          ? cardLevel.filter((s) => ifaceStatus[s.card] !== "down")
+          : cardLevel;
+        return visible.length ? visible : entries.filter((s) => s.card == null);
       }
       if (filterValue.startsWith("c:")) {
         const card = filterValue.slice(2);
@@ -473,14 +477,17 @@ const app = (() => {
 
     // Dropdown options for one metric group: 全部 + one entry per card, with
     // chip sub-options only when the card actually has several chips.
-    function filterOptions(entries, component) {
+    // For components whose interfaces carry an up/down status (network),
+    // down interfaces are excluded from the "全部" view but stay selectable.
+    function filterOptions(entries, component, ifaceStatus) {
       const options = [{ label: "全部", value: "all" }];
       const cards = [...new Set(entries.filter((s) => s.card != null).map((s) => s.card))]
         .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
       for (const card of cards) {
         const chips = [...new Set(entries.filter((s) => s.card === card && s.chip != null).map((s) => s.chip))]
           .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
-        options.push({ label: deviceLabel(component, card), value: "c:" + card });
+        const down = ifaceStatus && ifaceStatus[card] === "down";
+        options.push({ label: deviceLabel(component, card) + (down ? " (down)" : ""), value: "c:" + card, down });
         if (chips.length > 1) {
           for (const chip of chips) {
             options.push({ label: `${deviceLabel(component, card)} · 芯片 ${chip}`, value: "s:" + card + "." + chip });
@@ -500,7 +507,8 @@ const app = (() => {
     // Each chart carries its own device-filter dropdown in its top-right
     // corner (全部 = one line per card; a device = that device's line; chip
     // entries appear for dual-chip cards). Metrics without split series
-    // render a single aggregate line and no dropdown.
+    // render a single aggregate line and no dropdown. For network, down
+    // interfaces are skipped in the "全部" view but remain selectable.
     function renderCharts(container, comp, intervalMs) {
       ui.clear(container);
       destroyCharts();
@@ -508,6 +516,16 @@ const app = (() => {
       if (!series.length) {
         ui.append(container, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
         return;
+      }
+
+      // Interface up/down from the latest metric batch (network only).
+      const ifaceStatus = {};
+      if (comp.component === "network") {
+        for (const m of comp.metrics || []) {
+          if (m.name === "interface_status" && m.labels && m.labels.interface) {
+            ifaceStatus[m.labels.interface] = m.labels.status || "";
+          }
+        }
       }
 
       // Group series by metric key, then order the groups by the intended
@@ -531,7 +549,7 @@ const app = (() => {
       for (const baseKey of orderedKeys) {
         const entries = groups.get(baseKey);
         const filterValue = state.filters[baseKey] || "all";
-        const chartSeries = selectChartSeries(entries, filterValue);
+        const chartSeries = selectChartSeries(entries, filterValue, ifaceStatus);
         if (!chartSeries.length) continue;
         const meta = seriesMeta(baseKey);
         const shell = ui.el("div", "chart-shell");
@@ -545,7 +563,7 @@ const app = (() => {
           unit: meta.unit,
           series: chartSeries.map((s) => ({ label: chartSeriesLabel(s, meta, comp.component), points: s.points })),
           filter: {
-            options: filterOptions(entries, comp.component),
+            options: filterOptions(entries, comp.component, ifaceStatus),
             value: filterValue,
             onChange: (v) => {
               state.filters[baseKey] = v;
