@@ -272,7 +272,7 @@ const ui = (() => {
     if (def) {
       const main = L[def.primary] || "(未知)";
       const extras = Object.entries(L)
-        .filter(([k, v]) => k !== def.primary && v && v !== "0")
+        .filter(([k, v]) => k !== def.primary && v && v !== "0" && !(k === "speed" && (v === "-1" || v === "")))
         .map(([k, v]) => `${SPEC_LABEL_NAMES[k] || k}: ${k === "speed" ? v + " Mb/s" : v}`)
         .join(" · ");
       return { main, extras };
