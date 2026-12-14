@@ -47,14 +47,10 @@ const charts = (() => {
     const config = {
       width: body.clientWidth || 600,
       height: body.clientHeight || 220,
-      title: "",
-      id: "",
-      class: "",
       pxSnap: 1,
       cursor: {
         show: true,
         points: { show: true, size: 4 },
-        bind: { dblclick: () => { if (chart) chart.setScale("x", null); return false; } },
       },
       focus: { alpha: 0.7 },
       legend: { show: false }, // custom chips below
@@ -103,8 +99,18 @@ const charts = (() => {
 
     let chart = null;
     if (series.length) {
-      chart = new uPlot(config, [xValues, ...series.map((s) => s.points.map((p) => p[1]))], body);
-      attachTooltip(chart, series, opts.unit);
+      try {
+        chart = new uPlot(config, [xValues, ...series.map((s) => s.points.map((p) => p[1]))], body);
+        // Double-click resets the x scale (bound after construction: the
+        // cursor.bind API expects binder functions, and an empty-string
+        // class/id in the config used to abort the constructor).
+        chart.over.addEventListener("dblclick", () => chart.setScale("x", null));
+        attachTooltip(chart, series, opts.unit);
+      } catch (err) {
+        // Surface chart failures in the UI instead of a silent empty box.
+        const fail = ui.el("div", "empty-state", `图表渲染失败:${err && err.message ? err.message : err}`);
+        body.appendChild(fail);
+      }
     }
 
     buildLegend();
