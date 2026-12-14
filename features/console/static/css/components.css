@@ -318,6 +318,39 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 .chart-select:hover { border-color: var(--border-strong); }
 .chart-select option { background: var(--bg-panel); color: var(--text-primary); }
 
+/* Business group cards (overview page, between KPI bar and node wall). */
+.group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: var(--sp-3);
+}
+
+.group-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.group-card:hover { border-color: var(--border-strong); background: var(--bg-card-hover); }
+
+.group-card-head { display: flex; align-items: baseline; gap: var(--sp-2); }
+.group-card .group-name { font-size: var(--fs-14); font-weight: 600; }
+.group-card .group-desc { font-size: var(--fs-12); color: var(--text-muted); }
+
+.group-stats { display: flex; gap: var(--sp-4); align-items: baseline; }
+
+.group-stat { display: inline-flex; align-items: baseline; gap: 4px; font-size: var(--fs-12); color: var(--text-secondary); }
+.group-stat strong { font-size: var(--fs-14); font-weight: 600; color: var(--text-primary); }
+.group-stat[data-online="true"] strong { color: var(--ok); }
+.group-stat[data-online="false"] strong { color: var(--crit); }
+.group-stat[data-grade="Warning"] strong, .group-stat[data-grade="Critical"] strong { color: var(--crit); }
+.group-stat.crit strong { color: var(--crit); }
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {

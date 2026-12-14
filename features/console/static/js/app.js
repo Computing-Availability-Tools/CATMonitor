@@ -23,7 +23,8 @@ const app = (() => {
     const parts = hash.split("/").filter(Boolean).map(decodeURIComponent);
     if (parts.length === 0) return { page: "overview", arg: null };
     if (parts[0] === "node" && parts.length >= 2) return { page: "node", arg: parts[1] };
-    if (["nodes", "events", "settings"].includes(parts[0])) return { page: parts[0], arg: null };
+    if (parts[0] === "group" && parts.length >= 2) return { page: "group", arg: parts[1] };
+    if (["nodes", "groups", "events", "settings"].includes(parts[0])) return { page: parts[0], arg: null };
     return { page: "overview", arg: null };
   }
 
@@ -40,7 +41,10 @@ const app = (() => {
     if (main) main.scrollTop = 0;
     document.querySelectorAll(".sidebar a").forEach((a) => {
       const target = a.dataset.route.replace(/^\//, "") || "overview";
-      a.classList.toggle("active", target === route.page || (route.page === "node" && target === "overview"));
+      a.classList.toggle("active",
+        target === route.page ||
+        (route.page === "node" && (target === "overview" || target === "nodes")) ||
+        (route.page === "group" && target === "groups"));
     });
     pageCtrl = PAGES[route.page](route.arg);
     tick();
@@ -60,7 +64,7 @@ const app = (() => {
 
   /* Pages -------------------------------------------------------------------- */
 
-  const PAGES = { overview: pageOverview, nodes: pageNodes, node: pageNodeDetail, events: pageEvents, settings: pageSettings };
+  const PAGES = { overview: pageOverview, nodes: pageNodes, node: pageNodeDetail, group: pageGroupDetail, groups: pageGroups, events: pageEvents, settings: pageSettings };
 
   /* Overview: KPI row → distribution → node card wall. ----------------------- */
 
@@ -68,6 +72,7 @@ const app = (() => {
     const root = content();
     const state = { sort: "score", filter: "all" };
     let lastData = null;
+    let lastGroups = null;
 
     function render() {
       ui.clear(root);
@@ -80,6 +85,14 @@ const app = (() => {
         { label: "近期事件", value: f.recent_events, sub: "内存环形缓冲" },
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
+
+      // Business group cards (when groups are configured).
+      if (lastGroups && lastGroups.length > 0) {
+        const groupSection = ui.el("div", "section");
+        ui.append(groupSection, sectionTitle("业务分组", `${lastGroups.length} 个`));
+        ui.append(groupSection, ui.groupGrid(lastGroups));
+        root.appendChild(groupSection);
+      }
 
       const distSection = ui.el("div", "section");
       ui.append(distSection, sectionTitle("机队健康分布", `${f.nodes_total} 台节点`));
@@ -134,7 +147,12 @@ const app = (() => {
 
     async function refresh() {
       try {
-        lastData = await API.getJSON("/api/v1/overview");
+        const [ov, gr] = await Promise.all([
+          API.getJSON("/api/v1/overview"),
+          API.getJSON("/api/v1/groups"),
+        ]);
+        lastData = ov;
+        lastGroups = gr.groups || [];
         render();
       } catch (err) {
         renderError(err);
@@ -743,6 +761,77 @@ const app = (() => {
   }
 
   /* Settings page ------------------------------------------------------------------- */
+
+  /* Groups: list page + detail page. ------------------------------------------- */
+
+  function pageGroups() {
+    const root = content();
+
+    async function refresh() {
+      let data;
+      try {
+        data = await API.getJSON("/api/v1/groups");
+      } catch (err) {
+        renderError(err);
+        return;
+      }
+      const groups = data.groups || [];
+      ui.clear(root);
+      if (!groups.length) {
+        ui.append(root, ui.empty("尚未配置分组(console.yaml 的 groups 段)"));
+        return;
+      }
+      ui.append(root, sectionTitle("业务分组", `${groups.length} 个`));
+      ui.append(root, ui.groupGrid(groups));
+    }
+
+    root.appendChild(ui.skeleton());
+    return { refresh };
+  }
+
+  function pageGroupDetail(name) {
+    const root = content();
+
+    async function refresh() {
+      let g;
+      try {
+        g = await API.getJSON(`/api/v1/groups/${encodeURIComponent(name)}`);
+      } catch (err) {
+        ui.clear(root);
+        ui.append(root, ui.empty(err.status === 404 ? `未知分组:${name}` : `拉取失败:${err.message}`));
+        return;
+      }
+      ui.clear(root);
+
+      // Header
+      const header = ui.el("div", "detail-header");
+      ui.append(header, ui.el("h2", null, g.name));
+      if (g.description) ui.append(header, ui.el("span", "muted", g.description));
+      root.appendChild(header);
+
+      // Group KPI cards
+      const kpis = [
+        { label: "在线节点", value: `${g.nodes_online}/${g.nodes_total}`, sub: g.nodes_total > 0 ? `比例 ${Math.round(g.nodes_online / g.nodes_total * 100)}%` : "" },
+        { label: "平均健康分", value: g.avg_score == null ? "—" : Math.round(g.avg_score), crit: false },
+        { label: "告警节点", value: g.critical_count, crit: true, zeroMute: true },
+        { label: "离线节点", value: g.nodes_offline, crit: true, zeroMute: true },
+      ];
+      ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
+
+      // Member nodes
+      const membersSection = ui.el("div", "section");
+      ui.append(membersSection, sectionTitle("成员节点", `${g.member_nodes.length} 台`));
+      if (g.member_nodes.length) {
+        ui.append(membersSection, ui.nodeGrid(g.member_nodes));
+      } else {
+        ui.append(membersSection, ui.empty("该分组暂无成员节点"));
+      }
+      root.appendChild(membersSection);
+    }
+
+    root.appendChild(ui.skeleton());
+    return { refresh };
+  }
 
   function pageSettings() {
     const root = content();

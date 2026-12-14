@@ -48,6 +48,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/nodes/{name}", s.handleNode)
 	mux.HandleFunc("GET /api/v1/nodes/{name}/components/{component}", s.handleComponent)
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
+	mux.HandleFunc("GET /api/v1/groups", s.handleGroups)
+	mux.HandleFunc("GET /api/v1/groups/{name}", s.handleGroupDetail)
 
 	mux.HandleFunc("GET /-/healthy", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -147,6 +149,28 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		events = []Event{}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"events": events})
+}
+
+func (s *Server) handleGroups(w http.ResponseWriter, r *http.Request) {
+	groups := s.store.Groups()
+	if groups == nil {
+		groups = []GroupSummary{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"groups": groups})
+}
+
+func (s *Server) handleGroupDetail(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !pathPattern.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid group name"})
+		return
+	}
+	g, ok := s.store.GroupDetail(name)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown group"})
+		return
+	}
+	writeJSON(w, http.StatusOK, g)
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {

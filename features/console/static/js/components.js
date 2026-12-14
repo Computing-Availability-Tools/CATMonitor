@@ -392,9 +392,57 @@ const ui = (() => {
     return wrap;
   }
 
+  /* Group card (overview page) ------------------------------------------------ */
+
+  function groupCard(g) {
+    const card = el("div", "group-card");
+    const head = el("div", "group-card-head");
+    append(head, el("span", "group-name", g.name));
+    if (g.description) append(head, el("span", "group-desc", g.description));
+    append(card, head);
+
+    const stats = el("div", "group-stats");
+    const online = el("span", "group-stat");
+    online.dataset.online = g.nodes_online === g.nodes_total;
+    append(online, el("strong", null, `${g.nodes_online}/${g.nodes_total}`), el("span", null, " 在线"));
+    append(stats, online);
+
+    if (g.avg_score != null) {
+      const score = el("span", "group-stat");
+      score.dataset.grade = g.avg_score >= 90 ? "Excellent" : g.avg_score >= 75 ? "Good" : g.avg_score >= 60 ? "Warning" : "Critical";
+      append(score, el("strong", null, String(Math.round(g.avg_score))), el("span", null, " 分"));
+      append(stats, score);
+    }
+
+    if (g.critical_count > 0) {
+      const crit = el("span", "group-stat crit");
+      append(crit, el("strong", null, String(g.critical_count)), el("span", null, " 告警"));
+      append(stats, crit);
+    }
+
+    append(card, stats);
+    return card;
+  }
+
+  /* Group cards grid ----------------------------------------------------------- */
+
+  function groupGrid(groups) {
+    if (!groups || !groups.length) return null;
+    const grid = el("div", "group-grid");
+    for (const g of groups) {
+      const card = groupCard(g);
+      card.style.cursor = "pointer";
+      card.addEventListener("click", () => {
+        location.hash = `#/group/${encodeURIComponent(g.name)}`;
+      });
+      append(grid, card);
+    }
+    return grid;
+  }
+
   return {
     el, clear, append, statusBadge, gradeClass, kpiRow, distBar, nodeGrid,
     dataTable, healthPanel, deductionList, specsList, timeline, nodeLink,
-    skeleton, empty, banner, filterGroup, tabs,
+    skeleton, empty, banner, filterGroup, tabs, groupCard, groupGrid,
   };
 })();

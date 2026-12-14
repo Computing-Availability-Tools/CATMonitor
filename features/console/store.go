@@ -7,9 +7,10 @@ import (
 	"github.com/Computing-Availability-Tools/CATMonitor/features/snapshot"
 )
 
-// FleetStore owns the node registry and both alert state machines. It is the
-// only writer surface (called by the poller) and the only read surface (used
-// by the HTTP layer): poller → UpdateNode/RecordFailure → alerter → events.
+// FleetStore owns the node registry, group state, and both alert state
+// machines. It is the only writer surface (called by the poller) and the
+// only read surface (used by the HTTP layer): poller → UpdateNode/RecordFailure
+// → alerter → events; CheckGroups → group alerter → events.
 type FleetStore struct {
 	cfg     *ConsoleConfig
 	reg     *Registry
@@ -18,6 +19,13 @@ type FleetStore struct {
 	logger  *slog.Logger
 	// nowFn lets tests inject a deterministic clock; nil = time.Now.
 	nowFn func() time.Time
+	// groupStates tracks the last alert state per group (edge-triggered).
+	groupStates map[string]*groupAlertState
+}
+
+type groupAlertState struct {
+	offline  bool // online count/ratio below threshold
+	degraded bool // avg score below threshold
 }
 
 // NewFleetStore wires the registry, event log and alerter for the configured
@@ -25,11 +33,12 @@ type FleetStore struct {
 // by main).
 func NewFleetStore(cfg *ConsoleConfig, events *EventLog, emit func(Event), logger *slog.Logger) *FleetStore {
 	return &FleetStore{
-		cfg:     cfg,
-		reg:     NewRegistry(cfg.Nodes),
-		events:  events,
-		alerter: NewAlerter(cfg.Alert.HealthThreshold, emit),
-		logger:  logger,
+		cfg:         cfg,
+		reg:         NewRegistry(cfg.Nodes),
+		events:      events,
+		alerter:     NewAlerter(cfg.Alert.HealthThreshold, emit),
+		logger:      logger,
+		groupStates: map[string]*groupAlertState{},
 	}
 }
 
@@ -267,5 +276,209 @@ func gradeKey(grade string) string {
 		return "critical"
 	default:
 		return "warning"
+	}
+}
+
+// ---- Group aggregation -------------------------------------------------------
+
+// GroupSummary is the aggregated KPI view of one business group.
+type GroupSummary struct {
+	Name          string        `json:"name"`
+	Description   string        `json:"description,omitempty"`
+	NodesTotal    int           `json:"nodes_total"`
+	NodesOnline   int           `json:"nodes_online"`
+	NodesOffline  int           `json:"nodes_offline"`
+	AvgScore      *float64      `json:"avg_score"`
+	CriticalCount int           `json:"critical_count"`
+	MemberNodes   []NodeSummary `json:"member_nodes"`
+}
+
+// resolveGroupMembers returns the NodeViews belonging to one group, matching
+// both the explicit node list and the label selector.
+func (s *FleetStore) resolveGroupMembers(g GroupConfig) []NodeView {
+	views := s.reg.Views()
+	explicit := map[string]bool{}
+	for _, n := range g.Nodes {
+		explicit[n] = true
+	}
+	var out []NodeView
+	for _, v := range views {
+		if explicit[v.Name] {
+			out = append(out, v)
+			continue
+		}
+		matched := true
+		for k, want := range g.Selector {
+			if v.Labels[k] != want {
+				matched = false
+				break
+			}
+		}
+		if matched && len(g.Selector) > 0 {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// buildGroupSummary computes aggregate KPIs for one group from member views.
+func buildGroupSummary(g GroupConfig, views []NodeView, now time.Time) GroupSummary {
+	sum := GroupSummary{
+		Name:        g.Name,
+		Description: g.Description,
+		NodesTotal:  len(views),
+	}
+	var scoreSum int
+	var scoreCount int
+	for _, v := range views {
+		if v.Status == StatusOnline {
+			sum.NodesOnline++
+		} else {
+			sum.NodesOffline++
+		}
+		if v.Latest != nil {
+			score := v.Latest.Health.Score
+			scoreSum += score
+			scoreCount++
+			if score < 60 && v.Status == StatusOnline {
+				sum.CriticalCount++
+			}
+		}
+	}
+	if scoreCount > 0 {
+		avg := float64(scoreSum) / float64(scoreCount)
+		sum.AvgScore = &avg
+	}
+	return sum
+}
+
+// Groups returns all configured groups with their aggregate KPIs.
+func (s *FleetStore) Groups() []GroupSummary {
+	if len(s.cfg.Groups) == 0 {
+		return nil
+	}
+	now := s.now()
+	out := make([]GroupSummary, 0, len(s.cfg.Groups))
+	for _, g := range s.cfg.Groups {
+		views := s.resolveGroupMembers(g)
+		gs := buildGroupSummary(g, views, now)
+		gs.MemberNodes = s.nodeSummaries(views, now)
+		out = append(out, gs)
+	}
+	return out
+}
+
+// GroupDetail returns one group's aggregate + members; ok=false if unknown.
+func (s *FleetStore) GroupDetail(name string) (*GroupSummary, bool) {
+	for _, g := range s.cfg.Groups {
+		if g.Name != name {
+			continue
+		}
+		views := s.resolveGroupMembers(g)
+		now := s.now()
+		gs := buildGroupSummary(g, views, now)
+		gs.MemberNodes = s.nodeSummaries(views, now)
+		return &gs, true
+	}
+	return nil, false
+}
+
+// nodeSummaries converts NodeViews to the API NodeSummary shape.
+func (s *FleetStore) nodeSummaries(views []NodeView, now time.Time) []NodeSummary {
+	out := make([]NodeSummary, 0, len(views))
+	for _, v := range views {
+		ns := NodeSummary{
+			Name:   v.Name,
+			Labels: v.Labels,
+			Status: string(v.Status),
+			WebURL: v.WebURL,
+		}
+		if v.Latest != nil {
+			score := v.Latest.Health.Score
+			ns.Score = &score
+			ns.Grade = v.Latest.Health.Grade
+			ns.ServerType = v.Latest.Health.ServerType
+		}
+		if !v.LastSuccess.IsZero() {
+			t := v.LastSuccess
+			ns.LastSuccess = &t
+			ns.StalenessMS = now.Sub(v.LastSuccess).Milliseconds()
+		}
+		out = append(out, ns)
+	}
+	return out
+}
+
+// ---- Group alerting -----------------------------------------------------------
+
+const (
+	eventGroupOffline   = "group_offline"
+	eventGroupDegraded  = "group_degraded"
+	eventGroupRecovered = "group_recovered"
+)
+
+// CheckGroups evaluates group-level thresholds on a timer (called from main's
+// group-check goroutine), firing edge-triggered events on state transitions.
+func (s *FleetStore) CheckGroups() {
+	now := s.now()
+	for _, g := range s.cfg.Groups {
+		views := s.resolveGroupMembers(g)
+		gs := buildGroupSummary(g, views, now)
+		prev := s.groupStates[g.Name]
+		if prev == nil {
+			prev = &groupAlertState{}
+			s.groupStates[g.Name] = prev
+		}
+
+		// Evaluate offline condition (min_online or min_online_ratio).
+		offline := false
+		if g.Alert.MinOnline > 0 && gs.NodesOnline < g.Alert.MinOnline {
+			offline = true
+		}
+		if g.Alert.MinOnlineRatio > 0 && gs.NodesTotal > 0 {
+			if float64(gs.NodesOnline)/float64(gs.NodesTotal) < g.Alert.MinOnlineRatio {
+				offline = true
+			}
+		}
+
+		// Evaluate degraded condition (avg score below threshold).
+		degraded := false
+		if g.Alert.MinAvgScore > 0 && gs.AvgScore != nil && *gs.AvgScore < float64(g.Alert.MinAvgScore) {
+			degraded = true
+		}
+
+		// Fire edge-triggered events.
+		if offline != prev.offline {
+			ev := Event{Node: g.Name, Labels: map[string]string{"type": "group"}, Time: now}
+			if offline {
+				ev.Type = eventGroupOffline
+				ev.From, ev.To = "ok", "offline"
+				ev.Score = gs.NodesOnline
+			} else {
+				ev.Type = eventGroupRecovered
+				ev.From, ev.To = "offline", "ok"
+				ev.Score = gs.NodesOnline
+			}
+			s.alerter.emit(ev)
+			prev.offline = offline
+		}
+		if degraded != prev.degraded {
+			ev := Event{Node: g.Name, Labels: map[string]string{"type": "group"}, Time: now}
+			if degraded {
+				ev.Type = eventGroupDegraded
+				ev.From, ev.To = "ok", "degraded"
+				if gs.AvgScore != nil {
+					ev.Score = int(*gs.AvgScore)
+				}
+			} else {
+				ev.Type = eventGroupRecovered
+				ev.From, ev.To = "degraded", "ok"
+				if gs.AvgScore != nil {
+					ev.Score = int(*gs.AvgScore)
+				}
+			}
+			s.alerter.emit(ev)
+			prev.degraded = degraded
+		}
 	}
 }

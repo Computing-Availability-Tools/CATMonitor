@@ -70,6 +70,22 @@ func main() {
 	defer cancel()
 	go poller.Run(ctx)
 
+	// Group-level alert checks run on the same cadence as node polling.
+	if len(cfg.Groups) > 0 {
+		go func() {
+			ticker := time.NewTicker(cfg.Poll.Interval)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					store.CheckGroups()
+				}
+			}
+		}()
+	}
+
 	listener, bound, err := listenWithFallback(cfg.Listen, logger)
 	if err != nil {
 		logger.Error("failed to listen", "addr", cfg.Listen, "error", err)

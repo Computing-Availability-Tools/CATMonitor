@@ -65,14 +65,32 @@ type NodeConfig struct {
 	WebURL string `yaml:"web_url"`
 }
 
+// GroupConfig defines a business group (e.g. "LLM training cluster").
+// Members are resolved from an explicit node list and/or a label selector.
+type GroupConfig struct {
+	Name        string            `yaml:"name"`
+	Description string            `yaml:"description"`
+	Nodes       []string          `yaml:"nodes"`
+	Selector    map[string]string `yaml:"selector"`
+	Alert       GroupAlertConfig  `yaml:"alert"`
+}
+
+// GroupAlertConfig sets group-level thresholds (edge-triggered).
+type GroupAlertConfig struct {
+	MinOnline      int     `yaml:"min_online"`       // alert when online nodes < this
+	MinOnlineRatio float64 `yaml:"min_online_ratio"` // alert when online/total < this (0-1)
+	MinAvgScore    int     `yaml:"min_avg_score"`    // alert when avg health score < this
+}
+
 // ConsoleConfig mirrors configs/console.yaml.
 type ConsoleConfig struct {
-	Listen  string       `yaml:"listen"`
-	Poll    PollConfig   `yaml:"poll"`
-	DataDir string       `yaml:"data_dir"`
-	Alert   AlertConfig  `yaml:"alert"`
-	Notify  NotifyConfig `yaml:"notify"`
-	Nodes   []NodeConfig `yaml:"nodes"`
+	Listen  string        `yaml:"listen"`
+	Poll    PollConfig    `yaml:"poll"`
+	DataDir string        `yaml:"data_dir"`
+	Alert   AlertConfig   `yaml:"alert"`
+	Notify  NotifyConfig  `yaml:"notify"`
+	Nodes   []NodeConfig  `yaml:"nodes"`
+	Groups  []GroupConfig `yaml:"groups"`
 }
 
 // DefaultConfig returns the configuration defaults documented in
@@ -200,6 +218,20 @@ func validate(cfg *ConsoleConfig) error {
 		}
 		if n.WebURL != "" && !strings.HasPrefix(n.WebURL, "http://") && !strings.HasPrefix(n.WebURL, "https://") {
 			return fmt.Errorf("node %q web_url must start with http:// or https://", n.Name)
+		}
+	}
+	for _, g := range cfg.Groups {
+		if !nodePattern.MatchString(g.Name) {
+			return fmt.Errorf("group name %q must match %s", g.Name, nodePattern.String())
+		}
+		if len(g.Nodes) == 0 && len(g.Selector) == 0 {
+			return fmt.Errorf("group %q must have nodes list or selector", g.Name)
+		}
+		if g.Alert.MinOnlineRatio < 0 || g.Alert.MinOnlineRatio > 1 {
+			return fmt.Errorf("group %q min_online_ratio (%.2f) must be 0-1", g.Name, g.Alert.MinOnlineRatio)
+		}
+		if g.Alert.MinAvgScore < 0 || g.Alert.MinAvgScore > 100 {
+			return fmt.Errorf("group %q min_avg_score (%d) must be 0-100", g.Name, g.Alert.MinAvgScore)
 		}
 	}
 	return nil
