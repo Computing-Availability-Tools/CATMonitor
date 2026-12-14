@@ -203,7 +203,8 @@ const app = (() => {
     // compCache: component -> last fetched CompSnapshot (kills the refresh
     // flicker: charts re-render synchronously from cache, then update in
     // place). chartCtrls: live chart controllers for the current component.
-    const state = { component: null, compCache: {}, chartCtrls: [] };
+    // cardFilter: selected device in the per-card filter ("all" default).
+    const state = { component: null, compCache: {}, chartCtrls: [], cardFilter: "all" };
     const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
 
     async function refresh() {
@@ -332,6 +333,7 @@ const app = (() => {
         if (!state.component || !available.includes(state.component)) state.component = tabItems[0].key;
         ui.append(chartSection, ui.tabs(tabItems, state.component, (key) => {
           state.component = key;
+          state.cardFilter = "all"; // card ids belong to the previous component
           render(detail); // re-render is cheap and keeps state consistent
         }));
         const chartArea = ui.el("div");
@@ -393,18 +395,41 @@ const app = (() => {
       const newKeys = Object.keys(comp.history || {});
       const sameSet = prevKeys.length === newKeys.length && newKeys.every((k) => prevKeys.includes(k));
       if (sameSet && state.chartCtrls.length) {
-        const byKey = {};
-        for (const s of historyToSeries(comp, intervalMs)) byKey[s.label] = s;
-        state.chartCtrls.forEach((entry) => {
-          const s = byKey[entry.key];
-          if (s) entry.ctrl.setData([s]);
+        // In-place update; uPlot fixes the series count at construction, so a
+        // changed card count (card dropped / reappeared) falls back to a
+        // rebuild below.
+        let fits = true;
+        const fresh = historyToSeries(comp, intervalMs);
+        const nextByChart = state.chartCtrls.map((entry) => {
+          const entries = fresh.filter((s) => s.baseKey === entry.key);
+          let chartSeries;
+          if (state.cardFilter && state.cardFilter !== "all") {
+            chartSeries = entries.filter((s) => s.card === state.cardFilter);
+          } else {
+            const cardSeries = entries.filter((s) => s.card);
+            chartSeries = cardSeries.length ? cardSeries : entries.filter((s) => !s.card);
+          }
+          if (chartSeries.length !== entry.count) fits = false;
+          const meta = seriesMeta(entry.key);
+          return { entry, chartSeries, meta };
         });
-      } else {
-        renderCharts(area, comp, intervalMs);
+        if (fits) {
+          nextByChart.forEach(({ entry, chartSeries, meta }) => {
+            entry.ctrl.setData(chartSeries.map((s) => ({
+              label: s.card != null ? `卡 ${s.card}` : meta.label,
+              points: s.points,
+            })));
+          });
+          return;
+        }
       }
+      renderCharts(area, comp, intervalMs);
     }
 
-    // renderCharts builds one chart shell per metric series into container.
+    // renderCharts builds one chart per metric into container. When the
+    // component carries per-device split series (npu_temperature@2 ...), a
+    // device filter renders above the grid: "全部" draws every device as its
+    // own line (color-coded, legend toggles); picking a device draws only it.
     function renderCharts(container, comp, intervalMs) {
       ui.clear(container);
       destroyCharts();
@@ -413,21 +438,52 @@ const app = (() => {
         ui.append(container, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
         return;
       }
-      const grid = ui.el("div", "chart-grid");
+
+      const cards = [...new Set(series.filter((s) => s.card).map((s) => s.card))]
+        .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
+      if (cards.length) {
+        const filter = ui.filterGroup(
+          [{ label: "全部", value: "all" }, ...cards.map((c) => ({ label: `卡 ${c}`, value: c }))],
+          state.cardFilter || "all",
+          (v) => { state.cardFilter = v; renderCharts(container, comp, intervalMs); },
+        );
+        ui.append(container, ui.el("div", "chart-filter", "")).appendChild(filter);
+      }
+
+      // Group series by metric key, preserving first-appearance order.
+      const groups = new Map();
       for (const s of series) {
-        const meta = seriesMeta(s.label);
+        if (!groups.has(s.baseKey)) groups.set(s.baseKey, []);
+        groups.get(s.baseKey).push(s);
+      }
+
+      const grid = ui.el("div", "chart-grid");
+      for (const [baseKey, entries] of groups) {
+        let chartSeries;
+        if (state.cardFilter && state.cardFilter !== "all") {
+          chartSeries = entries.filter((s) => s.card === state.cardFilter);
+        } else {
+          const cardSeries = entries.filter((s) => s.card);
+          const aggregate = entries.filter((s) => !s.card);
+          chartSeries = cardSeries.length ? cardSeries : aggregate;
+        }
+        if (!chartSeries.length) continue;
+        const meta = seriesMeta(baseKey);
         const shell = ui.el("div", "chart-shell");
         ui.append(grid, shell);
-        const spanSec = Math.round(s.points.length * intervalMs / 1000);
+        const spanSec = Math.round(chartSeries[0].points.length * intervalMs / 1000);
         const spanLabel = spanSec >= 60 ? `约 ${Math.round(spanSec / 60)} 分钟` : `约 ${spanSec} 秒`;
         const ctrl = charts.renderChart(shell, {
           title: meta.label,
           sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
-          range: `${s.points.length} 点 · ${spanLabel}`,
-          series: [s],
+          range: `${chartSeries[0].points.length} 点 · ${spanLabel}`,
           unit: meta.unit,
+          series: chartSeries.map((s) => ({
+            label: s.card != null ? `卡 ${s.card}` : meta.label,
+            points: s.points,
+          })),
         });
-        state.chartCtrls.push({ key: s.label, ctrl });
+        state.chartCtrls.push({ key: baseKey, count: chartSeries.length, ctrl });
       }
       ui.append(container, grid);
     }
@@ -476,16 +532,19 @@ const app = (() => {
     return SERIES_META[key] || { label: key, unit: "" };
   }
 
+  // History keys are "<key>" (aggregate) or "<key>@<device>" (split series,
+  // e.g. npu_temperature@2). historyToSeries parses both apart.
   function historyToSeries(comp, intervalMs) {
-    // uPlot's time scale consumes epoch SECONDS; history rings are values-only
-    // so timestamps are synthesized backwards from now at the component cadence.
     const nowSec = Date.now() / 1000;
     const intervalSec = intervalMs / 1000;
     const series = [];
     for (const [key, values] of Object.entries(comp.history || {})) {
       if (!values || !values.length) continue;
+      const at = key.indexOf("@");
+      const baseKey = at >= 0 ? key.slice(0, at) : key;
+      const card = at >= 0 ? key.slice(at + 1) : null;
       const points = values.map((v, i) => [nowSec - (values.length - 1 - i) * intervalSec, v]);
-      series.push({ label: key, points });
+      series.push({ key, baseKey, card, points });
     }
     return series;
   }

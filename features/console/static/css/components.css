@@ -413,3 +413,6 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .filter-chip:hover { color: var(--text-primary); }
 .filter-chip.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
+/* Per-device filter row above the chart grid. */
+.chart-filter { margin-bottom: var(--sp-3); }

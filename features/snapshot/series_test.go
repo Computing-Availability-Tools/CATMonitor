@@ -90,6 +90,57 @@ func TestFilterStatic(t *testing.T) {
 
 // TestUpdateHistoryV02Metrics feeds synthetic v0.2.0 metrics and verifies the
 // history keys are produced with the correct value under each mode/label rule.
+// Split specs emit one series per distinct device next to the aggregate:
+// the aggregate stays max-across-cards (backward compatible), per-device keys
+// carry "<key>@<npu_id>" for consumers that filter per device.
+func TestUpdateHistorySplitSeries(t *testing.T) {
+	h := NewHistory(60)
+	h.Update([]collector.Metric{
+		metric("npu", "temperature", 49, map[string]string{"npu_id": "5"}),
+	})
+	hist := h.Update([]collector.Metric{
+		metric("npu", "temperature", 53, map[string]string{"npu_id": "2"}),
+		metric("npu", "temperature", 49, map[string]string{"npu_id": "5"}),
+		metric("npu", "temperature", 51, map[string]string{"npu_id": "2", "chip_id": "0"}),
+		metric("npu", "utilization", 10, map[string]string{"npu_id": "2"}),
+		metric("npu", "utilization", 30, map[string]string{"npu_id": "5"}),
+	})
+
+	cases := []struct {
+		key  string
+		want []float64
+	}{
+		{"npu_temperature", []float64{49, 53}}, // aggregate max per cycle
+		{"npu_temperature@2", []float64{53}},   // card 2 first reports in cycle 2 (max of 53/51)
+		{"npu_temperature@5", []float64{49, 49}},
+		{"npu_utilization", []float64{30}},
+		{"npu_utilization@2", []float64{10}},
+		{"npu_utilization@5", []float64{30}},
+	}
+	for _, c := range cases {
+		got, ok := hist[c.key]
+		if !ok {
+			t.Errorf("history[%q] not produced", c.key)
+			continue
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+			continue
+		}
+		for i := range c.want {
+			if got[i] != c.want[i] {
+				t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+				break
+			}
+		}
+	}
+
+	// Non-split specs gain no extra keys.
+	if _, ok := hist["cpu_usage@0"]; ok {
+		t.Error("non-split specs must not emit @-keys")
+	}
+}
+
 func TestUpdateHistoryV02Metrics(t *testing.T) {
 	h := NewHistory(60)
 	metrics := []collector.Metric{

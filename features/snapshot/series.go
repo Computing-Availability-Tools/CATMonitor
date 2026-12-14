@@ -19,6 +19,12 @@ type seriesSpec struct {
 	labelSuffix string // if set + labelKey set, m.Labels[labelKey] must end with this
 	key         string // must be "<component>_<suffix>" so detail pages can group it
 	mode        int    // 0 = first matching, 1 = max across matching
+	// split optionally additionally emits one series per distinct
+	// Labels[split] value (keyed "<key>@<value>"), next to the aggregated
+	// series. The aggregate stays authoritative for consumers that only
+	// know plain keys (web sparklines); split keys let richer consumers
+	// (console) filter per device.
+	split string
 }
 
 // TrackedSeries is the single place to extend which metrics get trend history.
@@ -32,10 +38,10 @@ var TrackedSeries = []seriesSpec{
 	{component: "gpu", name: "utilization", key: "gpu_utilization", mode: 1},
 	{component: "gpu", name: "memory_usage", key: "gpu_memory_usage", mode: 1},
 	{component: "gpu", name: "temperature", key: "gpu_temperature", mode: 1},
-	{component: "npu", name: "utilization", key: "npu_utilization", mode: 1},
-	{component: "npu", name: "temperature", key: "npu_temperature", mode: 1},
-	{component: "npu", name: "memory_usage", key: "npu_memory_usage", mode: 1},
-	{component: "npu", name: "power_draw", key: "npu_power_draw", mode: 1},
+	{component: "npu", name: "utilization", key: "npu_utilization", mode: 1, split: "npu_id"},
+	{component: "npu", name: "temperature", key: "npu_temperature", mode: 1, split: "npu_id"},
+	{component: "npu", name: "memory_usage", key: "npu_memory_usage", mode: 1, split: "npu_id"},
+	{component: "npu", name: "power_draw", key: "npu_power_draw", mode: 1, split: "npu_id"},
 	// v0.2.0 source-layer metrics. Hardware-dependent: a series only appears
 	// once its source produces a value (e.g. ipmi/mce/dmidecode absent => no
 	// data, never an error). Mode 1 = max across devices/sockets/zones.
@@ -100,13 +106,17 @@ func NewHistory(cap int) *History {
 }
 
 // Update appends one point per tracked series (max across matching entries
-// where configured) into the ring buffer and returns a copy.
+// where configured) into the ring buffer and returns a copy. Specs with a
+// split label additionally append one point per distinct device (keyed
+// "<key>@<device>") beside the aggregate series.
 func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 
 	for _, spec := range TrackedSeries {
 		var found float64 = -1
+		splitFound := map[string]float64{}
+		var splitOrder []string
 		for _, m := range metrics {
 			if m.Component != spec.component || m.Name != spec.name {
 				continue
@@ -136,15 +146,33 @@ func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 					found = m.Value
 				}
 			}
+			if spec.split != "" {
+				v, ok := m.Labels[spec.split]
+				if !ok || v == "" {
+					continue // cannot join a per-device series
+				}
+				if _, seen := splitFound[v]; !seen {
+					splitOrder = append(splitOrder, v)
+				}
+				switch spec.mode {
+				case 1:
+					if cur, seen := splitFound[v]; !seen || m.Value > cur {
+						splitFound[v] = m.Value
+					}
+				default:
+					if _, seen := splitFound[v]; !seen {
+						splitFound[v] = m.Value
+					}
+				}
+			}
 		}
 		if found < 0 {
 			continue
 		}
-		arr := append(h.data[spec.key], found)
-		if len(arr) > h.cap {
-			arr = arr[len(arr)-h.cap:]
+		h.appendPoint(spec.key, found)
+		for _, v := range splitOrder {
+			h.appendPoint(spec.key+"@"+v, splitFound[v])
 		}
-		h.data[spec.key] = arr
 	}
 
 	out := make(map[string][]float64, len(h.data))
@@ -154,4 +182,12 @@ func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 		out[k] = cp
 	}
 	return out
+}
+
+func (h *History) appendPoint(key string, value float64) {
+	arr := append(h.data[key], value)
+	if len(arr) > h.cap {
+		arr = arr[len(arr)-h.cap:]
+	}
+	h.data[key] = arr
 }
