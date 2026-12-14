@@ -224,13 +224,6 @@ const app = (() => {
         }
         return;
       }
-      // On the first load, pre-fetch ALL component snapshots in the
-      // background so any tab click afterwards renders synchronously from
-      // cache (zero skeleton flash). Subsequent refreshes keep the current
-      // component warm via loadComponentChart's background fetch.
-      if (state.component && Object.keys(state.compCache).length < 2) {
-        prefetchComponents(name, detail);
-      }
       render(detail);
     }
 
@@ -379,6 +372,14 @@ const app = (() => {
       // Restore the pre-render scroll position (the browser clamps it
       // naturally if the new content is shorter).
       if (main) main.scrollTop = scrollTop;
+
+      // On the first render, pre-fetch ALL component snapshots in the
+      // background so any tab click afterwards renders synchronously from
+      // cache (zero skeleton flash). Runs AFTER render() set
+      // state.component, not in refresh() where it fires one tick late.
+      if (Object.keys(state.compCache).length < 2) {
+        prefetchComponents(name, detail);
+      }
     }
 
     async function loadComponentChart(area, snap, offline) {
