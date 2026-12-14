@@ -499,15 +499,26 @@ const app = (() => {
         return;
       }
 
-      // Group series by metric key, preserving first-appearance order.
+      // Group series by metric key, then order the groups by the intended
+      // per-component chart order (history keys arrive alphabetically).
       const groups = new Map();
       for (const s of series) {
         if (!groups.has(s.baseKey)) groups.set(s.baseKey, []);
         groups.get(s.baseKey).push(s);
       }
+      const order = SERIES_ORDER[comp.component] || [];
+      const orderedKeys = [...groups.keys()].sort((a, b) => {
+        const ia = order.indexOf(a);
+        const ib = order.indexOf(b);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.localeCompare(b);
+      });
 
       const grid = ui.el("div", "chart-grid");
-      for (const [baseKey, entries] of groups) {
+      for (const baseKey of orderedKeys) {
+        const entries = groups.get(baseKey);
         const filterValue = state.filters[baseKey] || "all";
         const chartSeries = selectChartSeries(entries, filterValue);
         if (!chartSeries.length) continue;
@@ -548,6 +559,20 @@ const app = (() => {
     };
   }
 
+  // Chart order per component (top → bottom). Principle: business state
+  // (utilization/load) → resource consumption → hardware state
+  // (temp/power) → quality signals (latency/errors). History keys arrive
+  // alphabetically (JSON map order), so the intended order is explicit.
+  // Unknown keys sort after, alphabetically.
+  const SERIES_ORDER = {
+    cpu: ["cpu_usage", "cpu_load_average", "cpu_temperature", "cpu_avg_freq"],
+    memory: ["memory_usage", "memory_swap_usage", "memory_swap_in", "memory_fragmentation"],
+    disk: ["disk_iops", "disk_throughput", "disk_read_latency", "disk_write_latency"],
+    gpu: ["gpu_utilization", "gpu_memory_usage", "gpu_temperature"],
+    npu: ["npu_utilization", "npu_temperature", "npu_memory_usage", "npu_power_draw"],
+    network: ["network_throughput", "network_packet_count", "network_error_packets", "network_dropped_packets"],
+  };
+
   // Series display names + units for the per-metric charts (keys follow
   // snapshot/series.go TrackedSeries; unknown keys fall back to the raw key).
   const SERIES_META = {
@@ -559,8 +584,6 @@ const app = (() => {
     memory_swap_usage: { label: "Swap 使用率", unit: "%" },
     memory_swap_in: { label: "Swap 换入" },
     memory_fragmentation: { label: "内存碎片化", unit: "%" },
-    disk_space_usage: { label: "磁盘空间使用率", unit: "%" },
-    disk_io_wait: { label: "磁盘 I/O Wait", unit: "%" },
     disk_iops: { label: "磁盘 IOPS" },
     disk_throughput: { label: "磁盘吞吐" },
     disk_read_latency: { label: "磁盘读延迟", unit: "ms" },

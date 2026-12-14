@@ -46,11 +46,16 @@ func TestTrackedSeriesInvariants(t *testing.T) {
 	for _, want := range []string{
 		"cpu_temperature", "cpu_avg_freq",
 		"memory_fragmentation", "memory_swap_in",
-		"disk_io_wait", "disk_iops", "disk_throughput",
+		"disk_iops", "disk_throughput", "disk_read_latency", "disk_write_latency",
 		"network_throughput", "network_packet_count", "network_error_packets", "network_dropped_packets",
 	} {
 		if !seen[want] {
 			t.Errorf("v0.2.0 series %q missing from TrackedSeries", want)
+		}
+	}
+	for _, gone := range []string{"disk_io_wait", "disk_space_usage"} {
+		if seen[gone] {
+			t.Errorf("series %q must no longer be tracked (deliberately dropped)", gone)
 		}
 	}
 }
@@ -193,9 +198,15 @@ func TestUpdateHistorySplitNestedChips(t *testing.T) {
 }
 
 // splitTrim normalizes split values so metrics whose label formats differ
-// join one device dimension: "/dev/sda" (space_usage) and "sda" (iops) both
-// land on the "sda" device.
+// join one device dimension. No shipped spec needs it anymore (space_usage
+// left the list), so the mechanism is exercised through a temporarily
+// injected spec.
 func TestUpdateHistorySplitTrim(t *testing.T) {
+	orig := TrackedSeries
+	TrackedSeries = append(append([]seriesSpec(nil), orig...),
+		seriesSpec{component: "disk", name: "space_usage", key: "disk_space_usage", mode: 1, split: "device", splitTrim: "/dev/"})
+	defer func() { TrackedSeries = orig }()
+
 	h := NewHistory(60)
 	hist := h.Update([]collector.Metric{
 		metric("disk", "space_usage", 50, map[string]string{"device": "/dev/sda", "mount_point": "/"}),
@@ -258,12 +269,10 @@ func TestUpdateHistoryV02Metrics(t *testing.T) {
 		{"cpu_load_average", 1.5, true},
 		{"memory_usage", 30.0, true},
 		{"memory_swap_usage", 0.0, false},
-		{"disk_space_usage", 80.0, true},
 		{"cpu_temperature", 60.0, true},
 		{"cpu_avg_freq", 2400, true},
 		{"memory_fragmentation", 45.0, true},
 		{"memory_swap_in", 10, true},
-		{"disk_io_wait", 1.2, true},
 		{"disk_iops", 150, true},
 		{"disk_throughput", 20.0, true},
 		{"disk_read_latency", 0.5, true},
@@ -273,6 +282,13 @@ func TestUpdateHistoryV02Metrics(t *testing.T) {
 		{"network_packet_count", 100, true},
 		{"network_error_packets", 2, true},
 		{"network_dropped_packets", 5, true},
+	}
+	// Dropped series must not be produced even though the fixture still
+	// carries the metrics (collectors keep emitting them).
+	for _, gone := range []string{"disk_space_usage", "disk_io_wait"} {
+		if _, ok := hist[gone]; ok {
+			t.Errorf("history[%q] must not be produced (series dropped)", gone)
+		}
 	}
 	for _, c := range cases {
 		arr, ok := hist[c.key]

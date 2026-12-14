@@ -38,13 +38,17 @@ type seriesSpec struct {
 }
 
 // TrackedSeries is the single place to extend which metrics get trend history.
+//
+// disk space_usage & io_wait are intentionally NOT tracked: space is a
+// slow-changing state (served by latest values + health rules) and io_wait is
+// a system-level symptom (kept by the disk health rule) — neither makes a
+// useful trend line.
 var TrackedSeries = []seriesSpec{
 	// Core utilization (always present).
 	{component: "cpu", name: "usage", labelKey: "core", labelVal: "total", key: "cpu_usage", mode: 0},
 	{component: "cpu", name: "load_average", labelKey: "interval", labelVal: "1m", key: "cpu_load_average", mode: 0},
 	{component: "memory", name: "usage", key: "memory_usage", mode: 0},
 	{component: "memory", name: "swap_usage", key: "memory_swap_usage", mode: 0},
-	{component: "disk", name: "space_usage", labelKey: "device", labelPrefix: "/dev/", key: "disk_space_usage", mode: 1, split: "device", splitTrim: "/dev/"},
 	{component: "gpu", name: "utilization", key: "gpu_utilization", mode: 1, split: "gpu_id"},
 	{component: "gpu", name: "memory_usage", key: "gpu_memory_usage", mode: 1, split: "gpu_id"},
 	{component: "gpu", name: "temperature", key: "gpu_temperature", mode: 1, split: "gpu_id"},
@@ -59,7 +63,6 @@ var TrackedSeries = []seriesSpec{
 	{component: "cpu", name: "avg_freq", key: "cpu_avg_freq", mode: 0},
 	{component: "memory", name: "swap_in", key: "memory_swap_in", mode: 0},
 	{component: "memory", name: "fragmentation", key: "memory_fragmentation", mode: 1},
-	{component: "disk", name: "io_wait", key: "disk_io_wait", mode: 0},
 	{component: "disk", name: "iops", key: "disk_iops", mode: 1, split: "device", splitTrim: "/dev/"},
 	{component: "disk", name: "throughput", key: "disk_throughput", mode: 1, split: "device", splitTrim: "/dev/"},
 	// Per-device service time (iostat r_await/w_await): the per-disk answer
