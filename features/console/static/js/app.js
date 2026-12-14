@@ -290,13 +290,15 @@ const app = (() => {
         root.appendChild(compSection);
       }
 
-      // Collectors.
+      // Collectors (with live run status: ok / empty / error / disabled).
       const collSection = ui.el("div", "section");
-      ui.append(collSection, sectionTitle("采集器", `${snap.collectors.length} 个`));
+      const failingCollectors = (snap.collectors || []).filter((c) => c.status === "error");
+      ui.append(collSection, sectionTitle("采集器", `${snap.collectors.length} 个` + (failingCollectors.length ? ` · ${failingCollectors.length} 个失败` : "")));
       ui.append(collSection, ui.dataTable({
         columns: [
           { key: "name", label: "名称" },
           { key: "component", label: "部件" },
+          { key: "status", label: "状态", render: (v, row) => collectorStatusBadge(row) },
           { key: "priority", label: "优先级" },
           { key: "interval", label: "周期" },
           { key: "enabled", label: "启用", render: (v) => ui.el("span", v ? "badge ok" : "badge off", v ? "是" : "否") },
@@ -314,11 +316,17 @@ const app = (() => {
       // Component metrics with on-demand charts (one chart per metric).
       const chartSection = ui.el("div", "section");
       ui.append(chartSection, sectionTitle("部件指标", "每个指标一张图 · 切换部件按需加载"));
-      // Only components that actually produce data get a tab: health
-      // components is the proxy (a component with no collected metrics never
-      // appears there), so GPU-less machines hide the GPU tab instead of
-      // showing a dead tab that answers "no data".
-      const available = COMPONENTS.filter((c) => compRows.some((r) => r.component === c));
+      // Tab rule (the 应然/实然 split): a component gets a tab when it has
+      // data (health components) OR when its collector is FAILING — a
+      // failing collector must stay visible, not silently disappear. Empty
+      // (no hardware / not collected) stays hidden.
+      const compColl = {};
+      for (const c of snap.collectors || []) {
+        (compColl[c.component] = compColl[c.component] || []).push(c);
+      }
+      const available = COMPONENTS.filter((c) =>
+        compRows.some((r) => r.component === c) ||
+        (compColl[c] || []).some((x) => x.status === "error"));
       const tabItems = available.map((c) => ({ key: c, label: c.toUpperCase() }));
       if (tabItems.length) {
         if (!state.component || !available.includes(state.component)) state.component = tabItems[0].key;
@@ -364,11 +372,18 @@ const app = (() => {
       } catch (err) {
         if (!cached) {
           ui.clear(area);
-          let message;
-          if (err.status === 503) message = "节点离线,无法拉取部件指标";
-          else if (err.status === 404) message = "该部件暂无数据(无此硬件或未采集)";
-          else message = `拉取失败:${err.message}`;
-          ui.append(area, ui.empty(message));
+          if (err.status === 404) {
+            const failing = (snap.collectors || []).find((c) => c.component === component && c.status === "error");
+            if (failing) {
+              ui.append(area, ui.banner(`部件采集失败:${failing.last_error || "最近一次采集返回错误"} · 详见采集器状态`, true));
+            } else {
+              ui.append(area, ui.empty("该部件无数据(无此硬件或未采集)"));
+            }
+          } else if (err.status === 503) {
+            ui.append(area, ui.empty("节点离线,无法拉取部件指标"));
+          } else {
+            ui.append(area, ui.empty(`拉取失败:${err.message}`));
+          }
         }
         return;
       }
@@ -572,6 +587,25 @@ const app = (() => {
   function gradeBadge(grade) {
     const cls = ui.gradeClass(grade);
     return ui.el("span", `badge ${cls || "off"}`, grade || "无数据");
+  }
+
+  // Collector run-status badge; tooltips explain the expected empty state
+  // and carry the last error for failures.
+  function collectorStatusBadge(c) {
+    const map = {
+      ok: ["ok", "正常"],
+      empty: ["off", "无数据"],
+      error: ["crit", "采集失败"],
+      disabled: ["off", "已禁用"],
+    };
+    const [cls, label] = map[c.status] || ["off", "未运行"];
+    const badge = ui.el("span", `badge ${cls}`, label);
+    if (c.status === "error") {
+      badge.title = c.last_error || "最近一次采集返回错误";
+    } else if (c.status === "empty") {
+      badge.title = "无此硬件或指标被 feature-scope/优先级过滤";
+    }
+    return badge;
   }
 
   function labelsChips(labels) {

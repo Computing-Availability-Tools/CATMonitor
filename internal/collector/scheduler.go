@@ -7,6 +7,27 @@ import (
 	"time"
 )
 
+// Collector run statuses — the "why is there no data" signal surfaced to
+// consumers (global snapshot -> console/web). They distinguish the expected
+// empty state from a broken collector that should have data.
+const (
+	// StatusOK: the collector produced metrics that survived the filter.
+	StatusOK = "ok"
+	// StatusEmpty: the collector ran cleanly but produced nothing (no such
+	// hardware, or every metric was filtered out by feature scope/priority).
+	StatusEmpty = "empty"
+	// StatusError: the collector failed — hardware may exist but is
+	// unreachable (driver down, tool missing permissions, parser broken).
+	StatusError = "error"
+)
+
+// RunStatus is the last observed state of one collector.
+type RunStatus struct {
+	Status    string
+	LastError string
+	LastRun   time.Time
+}
+
 // Scheduler manages periodic collection of metrics from all registered collectors.
 type Scheduler struct {
 	registry   *Registry
@@ -16,6 +37,9 @@ type Scheduler struct {
 	wg         sync.WaitGroup
 	cancel     context.CancelFunc
 	filter     func([]Metric) []Metric // optional metric-selection filter (DI to avoid import cycle)
+
+	statuses map[string]RunStatus
+	statusMu sync.Mutex
 }
 
 // Storage is the interface for persisting collected metrics.
@@ -29,6 +53,7 @@ func NewScheduler(reg *Registry, storage Storage, logger *slog.Logger) *Schedule
 		registry: reg,
 		storage:  storage,
 		logger:   logger,
+		statuses: map[string]RunStatus{},
 	}
 }
 
@@ -102,17 +127,41 @@ func (s *Scheduler) collectAndStore(c Collector) {
 	metrics, err := c.Collect()
 	if err != nil {
 		s.logger.Error("collection failed", "collector", c.Name(), "error", err)
+		s.setRunStatus(c.Name(), RunStatus{Status: StatusError, LastError: err.Error(), LastRun: time.Now()})
 		return
 	}
 	if s.filter != nil {
 		metrics = s.filter(metrics)
 	}
+	status := StatusEmpty
+	if len(metrics) > 0 {
+		status = StatusOK
+	}
+	s.setRunStatus(c.Name(), RunStatus{Status: status, LastRun: time.Now()})
 	if len(metrics) == 0 {
 		return
 	}
 	if err := s.storage.Write(metrics); err != nil {
 		s.logger.Error("storage write failed", "collector", c.Name(), "error", err)
 	}
+}
+
+// RunStatuses returns a copy of the last observed run status per collector
+// (by collector name). Collectors disabled by config never appear.
+func (s *Scheduler) RunStatuses() map[string]RunStatus {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	out := make(map[string]RunStatus, len(s.statuses))
+	for k, v := range s.statuses {
+		out[k] = v
+	}
+	return out
+}
+
+func (s *Scheduler) setRunStatus(name string, st RunStatus) {
+	s.statusMu.Lock()
+	s.statuses[name] = st
+	s.statusMu.Unlock()
 }
 
 // Stop signals all collectors to stop and waits for them to finish.

@@ -310,6 +310,48 @@ func TestSchedulerConfigEnablesDefaultDisabled(t *testing.T) {
 	waitFor(t, 2*time.Second, func() bool { return c.callsCount() >= 3 }, "config-enabled collector runs at its interval")
 }
 
+// Run statuses distinguish "ran clean but empty" (no such hardware / all
+// metrics filtered) from "failed" (hardware may exist) — the signal the
+// global snapshot surfaces to consumers.
+func TestSchedulerRunStatuses(t *testing.T) {
+	reg := NewRegistry()
+	ok := &countingCollector{name: "cpu", comp: "cpu", enabled: true, interval: time.Hour,
+		metrics: []Metric{newMetric("cpu", "usage")}}
+	empty := &countingCollector{name: "gpu", comp: "gpu", enabled: true, interval: time.Hour}
+	failing := &countingCollector{name: "npu", comp: "npu", enabled: true, interval: time.Hour,
+		err: errors.New("dcmi init failed")}
+	reg.Register(ok)
+	reg.Register(empty)
+	reg.Register(failing)
+
+	s := NewScheduler(reg, &recordingStorage{}, quietLogger())
+	s.collectAndStore(ok)
+	s.collectAndStore(empty)
+	s.collectAndStore(failing)
+
+	statuses := s.RunStatuses()
+	if statuses["cpu"].Status != StatusOK {
+		t.Errorf("cpu status = %q, want ok", statuses["cpu"].Status)
+	}
+	if statuses["gpu"].Status != StatusEmpty {
+		t.Errorf("gpu status = %q, want empty", statuses["gpu"].Status)
+	}
+	if statuses["npu"].Status != StatusError || statuses["npu"].LastError != "dcmi init failed" {
+		t.Errorf("npu status = %+v, want error with last_error", statuses["npu"])
+	}
+	if statuses["npu"].LastRun.IsZero() {
+		t.Error("LastRun must be set")
+	}
+
+	// Recovery: the same collector flips back to ok on the next clean run.
+	failing.err = nil
+	failing.metrics = []Metric{newMetric("npu", "temperature")}
+	s.collectAndStore(failing)
+	if got := s.RunStatuses()["npu"]; got.Status != StatusOK || got.LastError != "" {
+		t.Errorf("npu after recovery = %+v, want ok with cleared error", got)
+	}
+}
+
 // Stop terminates all collector goroutines: call counts must freeze afterwards.
 func TestSchedulerStopHaltsCollectors(t *testing.T) {
 	reg := NewRegistry()

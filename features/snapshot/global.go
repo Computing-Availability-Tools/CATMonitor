@@ -14,12 +14,18 @@ import (
 
 // CollectorInfo is a registered collector's metadata, written into the global
 // snapshot so the web frontend can build its nav without importing collectors.
+// Status/LastError carry the live run state (ok | empty | error | disabled):
+// "empty" is an expected no-data state (no hardware / all metrics filtered),
+// "error" means the collector is failing while hardware may exist — consumers
+// must surface that instead of silently hiding the component.
 type CollectorInfo struct {
 	Name      string `json:"name"`
 	Component string `json:"component"`
 	Priority  string `json:"priority"`
 	Interval  string `json:"interval"`
 	Enabled   bool   `json:"enabled"`
+	Status    string `json:"status,omitempty"`
+	LastError string `json:"last_error,omitempty"`
 }
 
 // MetricSource is the read-only union cache the global writer snapshots. It is
@@ -48,7 +54,8 @@ type GlobalSnapshot struct {
 // GlobalWriter periodically reads a MetricSource, evaluates health on the full
 // union, and atomically writes the global snapshot. It is the only writer of
 // <dir>/snapshot.json. Health, collectors, intervals and system specs are set
-// by the daemon (startup hardware specs, registry metadata, derived cadence).
+// by the daemon (startup hardware specs, registry metadata, derived cadence);
+// collector run statuses are merged live from the scheduler on every write.
 type GlobalWriter struct {
 	source    MetricSource
 	path      string
@@ -61,6 +68,7 @@ type GlobalWriter struct {
 	collectors  []CollectorInfo
 	intervals   map[string]int
 	systemSpecs []collector.Metric
+	statusSrc   func() map[string]collector.RunStatus
 }
 
 // NewGlobalWriter creates a GlobalWriter that writes <dir>/snapshot.json at the
@@ -102,6 +110,15 @@ func (w *GlobalWriter) SetSystemSpecs(s []collector.Metric) {
 	w.mu.Unlock()
 }
 
+// SetStatusSource installs a live per-collector run-status source (keyed by
+// collector name), typically the scheduler's RunStatuses. Statuses are merged
+// into every written snapshot's collector list.
+func (w *GlobalWriter) SetStatusSource(fn func() map[string]collector.RunStatus) {
+	w.mu.Lock()
+	w.statusSrc = fn
+	w.mu.Unlock()
+}
+
 // Run blocks until ctx is canceled, writing a global snapshot immediately and
 // then on every interval tick.
 func (w *GlobalWriter) Run(ctx context.Context) {
@@ -128,10 +145,24 @@ func (w *GlobalWriter) writeOnce() {
 	score := w.evaluator.Evaluate(all)
 
 	w.mu.Lock()
-	collectors := w.collectors
+	collectors := append([]CollectorInfo(nil), w.collectors...)
 	intervals := w.intervals
 	systemSpecs := append([]collector.Metric(nil), w.systemSpecs...)
+	statusSrc := w.statusSrc
 	w.mu.Unlock()
+
+	// Merge live collector run statuses (ok/empty/error + last error) into
+	// the static registry metadata so consumers can tell "no such hardware"
+	// apart from "collector is failing".
+	if statusSrc != nil {
+		statuses := statusSrc()
+		for i := range collectors {
+			if st, ok := statuses[collectors[i].Name]; ok {
+				collectors[i].Status = st.Status
+				collectors[i].LastError = st.LastError
+			}
+		}
+	}
 
 	snap := &GlobalSnapshot{
 		SessionID:       w.sessionID,
