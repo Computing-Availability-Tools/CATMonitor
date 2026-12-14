@@ -447,7 +447,9 @@ const app = (() => {
           state.cardFilter || "all",
           (v) => { state.cardFilter = v; renderCharts(container, comp, intervalMs); },
         );
-        ui.append(container, ui.el("div", "chart-filter", "")).appendChild(filter);
+        const filterWrap = ui.el("div", "chart-filter");
+        ui.append(filterWrap, filter);
+        ui.append(container, filterWrap);
       }
 
       // Group series by metric key, preserving first-appearance order.
