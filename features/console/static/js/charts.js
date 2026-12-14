@@ -85,7 +85,18 @@ const charts = (() => {
           grid: { show: true, stroke: "#1F2A44", width: 1 / devicePixelRatio, dash: [2, 3] },
           ticks: { stroke: "#1F2A44", width: 1 / devicePixelRatio },
           font: "12px " + monoFont(),
-          size: 42,
+          // Dynamic width: measure the widest y tick label so values like
+          // "28.75" or "385.2" don't get clipped by a fixed 42px.
+          size: (self, values) => {
+            if (!values || !values.length) return 42;
+            let maxW = 0;
+            for (const v of values) {
+              if (v == null) continue;
+              const w = self.ctx.measureText(String(v)).width;
+              if (w > maxW) maxW = w;
+            }
+            return Math.ceil(maxW + 15);
+          },
         },
       ],
       series: [
