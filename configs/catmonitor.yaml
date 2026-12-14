@@ -104,3 +104,10 @@ straggler_output:
 snapshot:
   enabled: true
   dir: /var/lib/catmonitor/snapshot   # directory for snapshot_<comp>.json + snapshot.json
+
+# Built-in HTTP exporter (/metrics + read-only /snapshot routes). Default
+# :19320; NAT deployments that map a dedicated public port range to each
+# machine override it so remote consumers (e.g. catmonitor-console) can reach
+# the node.
+exporter:
+  addr: ":19320"
