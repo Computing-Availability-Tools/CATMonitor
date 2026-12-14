@@ -224,7 +224,32 @@ const app = (() => {
         }
         return;
       }
+      // On the first load, pre-fetch ALL component snapshots in the
+      // background so any tab click afterwards renders synchronously from
+      // cache (zero skeleton flash). Subsequent refreshes keep the current
+      // component warm via loadComponentChart's background fetch.
+      if (state.component && Object.keys(state.compCache).length < 2) {
+        prefetchComponents(name, detail);
+      }
       render(detail);
+    }
+
+    function prefetchComponents(nodeName, detail) {
+      const snap = detail.snapshot;
+      if (!snap) return;
+      const available = COMPONENTS.filter((c) =>
+        (snap.intervals_ms || {})[c] != null ||
+        Object.keys(snap.health.components || {}).includes(c));
+      for (const comp of available) {
+        if (state.compCache[comp]) continue;
+        API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/${comp}`)
+          .then((data) => {
+            if (state.component) { // page still active
+              state.compCache[comp] = data;
+            }
+          })
+          .catch(() => {}); // silent: tab stays on skeleton if truly unreachable
+      }
     }
 
     function render(detail) {
