@@ -35,6 +35,9 @@ const app = (() => {
     if (pageCtrl && pageCtrl.destroy) pageCtrl.destroy();
     pageCtrl = null;
     ui.clear(content());
+    // A new page starts at the top; within-page re-renders preserve position.
+    const main = document.getElementById("main");
+    if (main) main.scrollTop = 0;
     document.querySelectorAll(".sidebar a").forEach((a) => {
       const target = a.dataset.route.replace(/^\//, "") || "overview";
       a.classList.toggle("active", target === route.page || (route.page === "node" && target === "overview"));
@@ -227,6 +230,11 @@ const app = (() => {
     function render(detail) {
       const offline = detail.node.status !== "online";
       const snap = detail.snapshot;
+      // Preserve the scroll position across the full re-render (tab switch,
+      // 10s refresh): clearing the page collapses the content height and the
+      // browser clamps scrollTop back to 0 otherwise.
+      const main = document.getElementById("main");
+      const scrollTop = main ? main.scrollTop : 0;
       ui.clear(root);
       destroyCharts();
 
@@ -343,6 +351,9 @@ const app = (() => {
         root.appendChild(chartSection);
         loadComponentChart(chartArea, snap, offline);
       }
+      // Restore the pre-render scroll position (the browser clamps it
+      // naturally if the new content is shorter).
+      if (main) main.scrollTop = scrollTop;
     }
 
     async function loadComponentChart(area, snap, offline) {
