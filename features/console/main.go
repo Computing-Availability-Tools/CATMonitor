@@ -43,11 +43,18 @@ func main() {
 	}
 
 	resolved := FindConfigPath(configPath)
-	cfg, err := LoadConfig(resolved)
+
+	// ConfigManager: config.json (persisted web changes) wins over console.yaml.
+	jsonPath := filepath.Join(filepath.Dir(resolved), "config.json")
+	if dataDir := ""; dataDir == "" {
+		jsonPath = filepath.Join("/var/lib/catmonitor-console", "config.json")
+	}
+	cm, err := NewConfigManager(resolved, jsonPath, logger)
 	if err != nil {
-		logger.Error("failed to load config", "path", resolved, "error", err)
+		logger.Error("failed to load config", "yaml", resolved, "json", jsonPath, "error", err)
 		os.Exit(1)
 	}
+	cfg := cm.Config()
 	if addrOverride != "" {
 		cfg.Listen = addrOverride
 	}
@@ -92,7 +99,7 @@ func main() {
 		os.Exit(1)
 	}
 	server := &http.Server{
-		Handler:           NewServer(store, probe, logger).Routes(),
+		Handler:           NewServer(store, probe, cm, poller, logger).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	errorsCh := make(chan error, 1)

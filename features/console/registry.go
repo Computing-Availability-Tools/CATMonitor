@@ -141,6 +141,26 @@ func (r *Registry) SetHealthDown(name string, down bool) {
 	}
 }
 
+// AddNode registers a new node state (for dynamic node management).
+func (r *Registry) AddNode(cfg NodeConfig) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if _, exists := r.nodes[cfg.Name]; exists {
+		return // already registered
+	}
+	if cfg.Labels == nil {
+		cfg.Labels = map[string]string{}
+	}
+	r.nodes[cfg.Name] = &NodeState{Config: cfg, Status: StatusUnknown}
+}
+
+// RemoveNode deletes a node state.
+func (r *Registry) RemoveNode(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.nodes, name)
+}
+
 // AnySuccess reports whether at least one node has been pulled successfully
 // once (console readiness).
 func (r *Registry) AnySuccess() bool {

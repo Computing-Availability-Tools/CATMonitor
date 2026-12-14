@@ -835,30 +835,233 @@ const app = (() => {
 
   function pageSettings() {
     const root = content();
+    const state = { tab: "nodes", config: null, addingNode: false, addingGroup: false };
 
     async function refresh() {
-      let ov;
       try {
-        ov = await API.getJSON("/api/v1/overview");
+        state.config = await API.getJSON("/api/v1/config");
       } catch (err) {
         renderError(err);
         return;
       }
+      render();
+    }
+
+    function render() {
       ui.clear(root);
-      ui.append(root, sectionTitle("设置", "MVP 为只读展示,配置经 console.yaml 修改"));
-      const cfg = ov.config;
-      ui.append(root, ui.dataTable({
-        columns: [{ key: "k", label: "配置项" }, { key: "v", label: "值", render: (v, row) => ui.el("span", "mono", v) }],
-        rows: [
-          { k: "轮询周期", v: `${cfg.poll_interval_ms} ms` },
-          { k: "拉取超时", v: `${cfg.poll_timeout_ms} ms` },
-          { k: "离线判定窗口", v: `${cfg.offline_after_ms} ms` },
-          { k: "并发上限", v: String(cfg.max_concurrency) },
-          { k: "健康告警阈值", v: String(cfg.health_threshold) },
-          { k: "数据目录", v: cfg.data_dir },
-          { k: "节点数", v: String(cfg.node_count) },
-        ],
-      }));
+      ui.append(root, sectionTitle("设置", "节点与分组管理"));
+      const tabItems = [
+        { key: "nodes", label: `节点管理 (${(state.config.nodes || []).length})` },
+        { key: "groups", label: `分组管理 (${(state.config.groups || []).length})` },
+      ];
+      ui.append(root, ui.tabs(tabItems, state.tab, (k) => { state.tab = k; state.addingNode = false; state.addingGroup = false; render(); }));
+      if (state.tab === "nodes") renderNodes();
+      if (state.tab === "groups") renderGroups();
+    }
+
+    function renderNodes() {
+      const section = ui.el("div", "section");
+      const nodes = state.config.nodes || [];
+      if (!nodes.length) {
+        ui.append(section, ui.empty("暂无节点,点击下方添加"));
+      } else {
+        const table = ui.dataTable({
+          columns: [
+            { key: "name", label: "名称" },
+            { key: "addr", label: "地址" },
+            { key: "labels", label: "标签", render: (v) => labelsText(v) },
+            { key: "_actions", label: "操作", render: (v, row) => {
+              const btn = ui.el("button", "btn-danger", "删除");
+              btn.addEventListener("click", () => removeNode(row.name));
+              return btn;
+            }},
+          ],
+          rows: nodes,
+        });
+        ui.append(section, table);
+      }
+
+      if (state.addingNode) {
+        ui.append(section, buildAddNodeForm());
+      } else {
+        const addBtn = ui.el("button", "btn-primary", "+ 添加节点");
+        addBtn.addEventListener("click", () => { state.addingNode = true; render(); });
+        ui.append(section, ui.el("div", "form-actions", "")).appendChild(addBtn);
+      }
+      root.appendChild(section);
+    }
+
+    function buildAddNodeForm() {
+      const form = ui.el("div", "config-form");
+      const fields = [
+        { id: "nodeName", label: "节点名称", placeholder: "train-node-01", required: true },
+        { id: "nodeAddr", label: "节点地址", placeholder: "10.0.0.11:19320", required: true },
+        { id: "nodeLabels", label: "标签(JSON)", placeholder: '{"cluster":"train-a"}', required: false },
+      ];
+      for (const f of fields) {
+        const wrap = ui.el("div", "form-field");
+        ui.append(wrap, ui.el("label", "form-label", f.label));
+        const input = ui.el("input", "form-input");
+        input.type = "text";
+        input.placeholder = f.placeholder;
+        input.id = f.id;
+        if (f.required) input.required = true;
+        ui.append(wrap, input);
+        ui.append(form, wrap);
+      }
+      const actions = ui.el("div", "form-actions");
+      const submit = ui.el("button", "btn-primary", "确认添加");
+      submit.addEventListener("click", async () => {
+        const name = document.getElementById("nodeName").value.trim();
+        const addr = document.getElementById("nodeAddr").value.trim();
+        const labelsRaw = document.getElementById("nodeLabels").value.trim();
+        let labels = {};
+        if (labelsRaw) {
+          try { labels = JSON.parse(labelsRaw); } catch { labels = {}; }
+        }
+        try {
+          const resp = await fetch("/api/v1/nodes", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, addr, labels }),
+          });
+          if (resp.ok) {
+            state.addingNode = false;
+            await refresh();
+          } else {
+            const body = await resp.json();
+            alert(`添加失败:${body.error || resp.statusText}`);
+          }
+        } catch (e) {
+          alert(`添加失败:${e.message}`);
+        }
+      });
+      const cancel = ui.el("button", "btn-secondary", "取消");
+      cancel.addEventListener("click", () => { state.addingNode = false; render(); });
+      ui.append(actions, submit, cancel);
+      ui.append(form, actions);
+      return form;
+    }
+
+    async function removeNode(name) {
+      if (!confirm(`确定删除节点 ${name}?`)) return;
+      try {
+        const resp = await fetch(`/api/v1/nodes/${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (resp.ok) {
+          await refresh();
+        } else {
+          const body = await resp.json();
+          alert(`删除失败:${body.error || resp.statusText}`);
+        }
+      } catch (e) {
+        alert(`删除失败:${e.message}`);
+      }
+    }
+
+    function renderGroups() {
+      const section = ui.el("div", "section");
+      const groups = state.config.groups || [];
+      if (!groups.length) {
+        ui.append(section, ui.empty("暂无分组,点击下方添加"));
+      } else {
+        const grid = ui.el("div", "group-grid");
+        for (const g of groups) {
+          const card = ui.el("div", "group-card");
+          const head = ui.el("div", "group-card-head");
+          ui.append(head, ui.el("span", "group-name", g.name));
+          if (g.description) ui.append(head, ui.el("span", "group-desc", g.description));
+          ui.append(card, head);
+          const body = ui.el("div");
+          const nodes = (g.nodes || []).join(", ") || "标签匹配";
+          ui.append(body, ui.el("span", "muted", `成员: ${nodes}`));
+          ui.append(card, body);
+          const actions = ui.el("div", "form-actions");
+          const del = ui.el("button", "btn-danger", "删除");
+          del.addEventListener("click", () => removeGroup(g.name));
+          ui.append(actions, del);
+          ui.append(card, actions);
+          ui.append(grid, card);
+        }
+        ui.append(section, grid);
+      }
+
+      if (state.addingGroup) {
+        ui.append(section, buildAddGroupForm());
+      } else {
+        const addBtn = ui.el("button", "btn-primary", "+ 添加分组");
+        addBtn.addEventListener("click", () => { state.addingGroup = true; render(); });
+        ui.append(section, ui.el("div", "form-actions", "")).appendChild(addBtn);
+      }
+      root.appendChild(section);
+    }
+
+    function buildAddGroupForm() {
+      const form = ui.el("div", "config-form");
+      const fields = [
+        { id: "groupName", label: "分组名称", placeholder: "llm-train", required: true },
+        { id: "groupDesc", label: "描述", placeholder: "大模型训练集群", required: false },
+        { id: "groupNodes", label: "成员节点(逗号分隔)", placeholder: "train-01,train-02", required: false },
+      ];
+      for (const f of fields) {
+        const wrap = ui.el("div", "form-field");
+        ui.append(wrap, ui.el("label", "form-label", f.label));
+        const input = ui.el("input", "form-input");
+        input.type = "text";
+        input.placeholder = f.placeholder;
+        input.id = f.id;
+        if (f.required) input.required = true;
+        ui.append(wrap, input);
+        ui.append(form, wrap);
+      }
+      const actions = ui.el("div", "form-actions");
+      const submit = ui.el("button", "btn-primary", "确认添加");
+      submit.addEventListener("click", async () => {
+        const name = document.getElementById("groupName").value.trim();
+        const description = document.getElementById("groupDesc").value.trim();
+        const nodesRaw = document.getElementById("groupNodes").value.trim();
+        const nodes = nodesRaw ? nodesRaw.split(",").map((n) => n.trim()).filter(Boolean) : [];
+        try {
+          const resp = await fetch("/api/v1/groups", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ name, description, nodes }),
+          });
+          if (resp.ok) {
+            state.addingGroup = false;
+            await refresh();
+          } else {
+            const body = await resp.json();
+            alert(`添加失败:${body.error || resp.statusText}`);
+          }
+        } catch (e) {
+          alert(`添加失败:${e.message}`);
+        }
+      });
+      const cancel = ui.el("button", "btn-secondary", "取消");
+      cancel.addEventListener("click", () => { state.addingGroup = false; render(); });
+      ui.append(actions, submit, cancel);
+      ui.append(form, actions);
+      return form;
+    }
+
+    async function removeGroup(name) {
+      if (!confirm(`确定删除分组 ${name}?`)) return;
+      try {
+        const resp = await fetch(`/api/v1/groups/${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (resp.ok) {
+          await refresh();
+        } else {
+          const body = await resp.json();
+          alert(`删除失败:${body.error || resp.statusText}`);
+        }
+      } catch (e) {
+        alert(`删除失败:${e.message}`);
+      }
+    }
+
+    function labelsText(labels) {
+      if (!labels || Object.keys(labels).length === 0) return "—";
+      return Object.entries(labels).map(([k, v]) => `${k}=${v}`).join(", ");
     }
 
     root.appendChild(ui.skeleton());

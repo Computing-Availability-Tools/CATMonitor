@@ -351,6 +351,71 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 .group-stat[data-grade="Warning"] strong, .group-stat[data-grade="Critical"] strong { color: var(--crit); }
 .group-stat.crit strong { color: var(--crit); }
 
+/* Config management forms (settings page). */
+.config-form {
+  background: var(--bg-inset);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  padding: var(--sp-4);
+  margin-top: var(--sp-3);
+  max-width: 480px;
+}
+
+.form-field { margin-bottom: var(--sp-3); }
+.form-field label { display: block; font-size: var(--fs-12); color: var(--text-secondary); margin-bottom: var(--sp-1); }
+
+.form-input {
+  width: 100%;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  font-size: var(--fs-13);
+  font-family: var(--font-ui);
+}
+
+.form-input:focus { border-color: var(--accent); outline: none; }
+.form-input::placeholder { color: var(--text-muted); }
+
+.form-actions { display: flex; gap: var(--sp-2); margin-top: var(--sp-3); }
+
+.btn-primary {
+  background: var(--accent);
+  color: white;
+  border: none;
+  border-radius: var(--radius);
+  padding: 6px 16px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.btn-primary:hover { background: #3B7DE8; }
+
+.btn-secondary {
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+  padding: 6px 16px;
+  font-size: var(--fs-13);
+  cursor: pointer;
+}
+
+.btn-secondary:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+.btn-danger {
+  background: transparent;
+  color: var(--crit);
+  border: 1px solid rgba(229, 72, 77, 0.4);
+  border-radius: var(--radius);
+  padding: 4px 12px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.btn-danger:hover { background: var(--crit-soft); }
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {

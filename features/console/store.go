@@ -482,3 +482,18 @@ func (s *FleetStore) CheckGroups() {
 		}
 	}
 }
+
+// AddNode registers a new node for monitoring (hot-reload from web config).
+func (s *FleetStore) AddNode(nc NodeConfig) {
+	s.reg.AddNode(nc)
+}
+
+// RemoveNode stops monitoring a node (hot-reload from web config).
+func (s *FleetStore) RemoveNode(name string) {
+	s.reg.RemoveNode(name)
+}
+
+// UpdateGroups replaces the group configuration (hot-reload from web config).
+func (s *FleetStore) UpdateGroups(groups []GroupConfig) {
+	s.cfg.Groups = groups
+}

@@ -20,17 +20,20 @@ var pathPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
 // snapshots for the node detail page.
 const componentProxyTimeout = 5 * time.Second
 
-// Server is the console HTTP layer: embedded UI + read-only JSON API. It
-// reads FleetStore only; the single writer is the poller.
+// Server is the console HTTP layer: embedded UI + JSON API. It reads
+// FleetStore only; writes go through ConfigManager which coordinates
+// persistence + hot-reload of Registry/Poller.
 type Server struct {
 	store  *FleetStore
 	probe  Probe
+	config *ConfigManager
+	poller *Poller
 	logger *slog.Logger
 }
 
 // NewServer builds the console server.
-func NewServer(store *FleetStore, probe Probe, logger *slog.Logger) *Server {
-	return &Server{store: store, probe: probe, logger: logger}
+func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, logger *slog.Logger) *Server {
+	return &Server{store: store, probe: probe, config: cm, poller: poller, logger: logger}
 }
 
 // Routes wires the embedded static UI and the JSON API.
@@ -50,6 +53,13 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/events", s.handleEvents)
 	mux.HandleFunc("GET /api/v1/groups", s.handleGroups)
 	mux.HandleFunc("GET /api/v1/groups/{name}", s.handleGroupDetail)
+
+	// Config management (write APIs)
+	mux.HandleFunc("GET /api/v1/config", s.handleGetConfig)
+	mux.HandleFunc("POST /api/v1/nodes", s.handleAddNode)
+	mux.HandleFunc("DELETE /api/v1/nodes/{name}", s.handleRemoveNode)
+	mux.HandleFunc("POST /api/v1/groups", s.handleAddGroup)
+	mux.HandleFunc("DELETE /api/v1/groups/{name}", s.handleRemoveGroup)
 
 	mux.HandleFunc("GET /-/healthy", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -171,6 +181,106 @@ func (s *Server) handleGroupDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, g)
+}
+
+// ---- Config management (write APIs) ---------------------------------------
+
+func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
+	cfg := s.config.Config()
+	writeJSON(w, http.StatusOK, map[string]any{
+		"nodes":  cfg.Nodes,
+		"groups": cfg.Groups,
+		"poll":   cfg.Poll,
+		"alert":  cfg.Alert,
+	})
+}
+
+func (s *Server) handleAddNode(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name   string            `json:"name"`
+		Addr   string            `json:"addr"`
+		Labels map[string]string `json:"labels"`
+		WebURL string            `json:"web_url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	nc := NodeConfig{Name: req.Name, Addr: req.Addr, Labels: req.Labels, WebURL: req.WebURL}
+	if err := s.config.AddNode(nc); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	// Hot-reload: register in FleetStore + start polling.
+	s.store.AddNode(nc)
+	s.poller.AddNode(nc.Name, nc.Addr, nc.Interval)
+	s.logger.Info("node added via web", "name", nc.Name, "addr", nc.Addr)
+	writeJSON(w, http.StatusCreated, map[string]string{"status": "created", "name": nc.Name})
+}
+
+func (s *Server) handleRemoveNode(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !pathPattern.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid node name"})
+		return
+	}
+	if err := s.config.RemoveNode(name); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	s.poller.RemoveNode(name)
+	s.store.RemoveNode(name)
+	s.logger.Info("node removed via web", "name", name)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "name": name})
+}
+
+func (s *Server) handleAddGroup(w http.ResponseWriter, r *http.Request) {
+	var gc GroupConfig
+	if err := json.NewDecoder(r.Body).Decode(&gc); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	cfg := s.config.Config()
+	for _, g := range cfg.Groups {
+		if g.Name == gc.Name {
+			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "group already exists"})
+			return
+		}
+	}
+	groups := append(append([]GroupConfig(nil), cfg.Groups...), gc)
+	if err := s.config.UpdateGroups(groups); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.UpdateGroups(groups)
+	s.logger.Info("group added via web", "name", gc.Name)
+	writeJSON(w, http.StatusCreated, map[string]string{"status": "created", "name": gc.Name})
+}
+
+func (s *Server) handleRemoveGroup(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !pathPattern.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid group name"})
+		return
+	}
+	cfg := s.config.Config()
+	var groups []GroupConfig
+	for _, g := range cfg.Groups {
+		if g.Name != name {
+			groups = append(groups, g)
+		}
+	}
+	if len(groups) == len(cfg.Groups) {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "group not found"})
+		return
+	}
+	if err := s.config.UpdateGroups(groups); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.UpdateGroups(groups)
+	s.logger.Info("group removed via web", "name", name)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "name": name})
 }
 
 func writeJSON(w http.ResponseWriter, status int, value any) {
