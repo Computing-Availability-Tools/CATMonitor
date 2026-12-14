@@ -359,22 +359,6 @@ const app = (() => {
     async function loadComponentChart(area, snap, offline) {
       const component = state.component;
       const intervalMs = (snap.intervals_ms || {})[component] || 3000;
-      // Interface up/down from the latest metric batch (network only) —
-      // shared by the immediate cache render and the background refresh.
-      const ifaceStatus = {};
-      if (component === "network") {
-        for (const m of (cached && cached.metrics) || []) {
-          if (m.name === "interface_status" && m.labels && m.labels.interface) {
-            ifaceStatus[m.labels.interface] = m.labels.status || "";
-          }
-        }
-        for (const m of comp.metrics || []) {
-          if (m.name === "interface_status" && m.labels && m.labels.interface) {
-            ifaceStatus[m.labels.interface] = m.labels.status || "";
-          }
-        }
-      }
-
       if (offline) {
         ui.clear(area);
         ui.append(area, ui.banner("节点离线,部件指标不可按需加载", false));
@@ -421,6 +405,15 @@ const app = (() => {
       const prevKeys = cached ? Object.keys(cached.history || {}) : [];
       const newKeys = Object.keys(comp.history || {});
       const sameSet = prevKeys.length === newKeys.length && newKeys.every((k) => prevKeys.includes(k));
+      // Interface up/down from the fresh metric batch (network only).
+      const ifaceStatus = {};
+      if (component === "network") {
+        for (const m of comp.metrics || []) {
+          if (m.name === "interface_status" && m.labels && m.labels.interface) {
+            ifaceStatus[m.labels.interface] = m.labels.status || "";
+          }
+        }
+      }
       if (sameSet && state.chartCtrls.length) {
         // In-place update; uPlot fixes the series count at construction, so a
         // changed level selection (card dropped / reappeared) falls back to
