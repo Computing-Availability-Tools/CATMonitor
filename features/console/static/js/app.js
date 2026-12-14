@@ -200,7 +200,10 @@ const app = (() => {
 
   function pageNodeDetail(name) {
     const root = content();
-    const state = { component: null, chart: null };
+    // compCache: component -> last fetched CompSnapshot (kills the refresh
+    // flicker: charts re-render synchronously from cache, then update in
+    // place). chartCtrls: live chart controllers for the current component.
+    const state = { component: null, compCache: {}, chartCtrls: [] };
     const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
 
     async function refresh() {
@@ -223,7 +226,7 @@ const app = (() => {
       const offline = detail.node.status !== "online";
       const snap = detail.snapshot;
       ui.clear(root);
-      if (state.chart) { state.chart.destroy(); state.chart = null; }
+      destroyCharts();
 
       const header = ui.el("div", "detail-header");
       ui.append(header, ui.el("h2", null, name), ui.statusBadge(detail.node.status));
@@ -308,9 +311,9 @@ const app = (() => {
       ui.append(specsSection, ui.specsList(snap.system_specs));
       root.appendChild(specsSection);
 
-      // Component metrics with on-demand charts.
+      // Component metrics with on-demand charts (one chart per metric).
       const chartSection = ui.el("div", "section");
-      ui.append(chartSection, sectionTitle("部件指标", "切换部件按需加载"));
+      ui.append(chartSection, sectionTitle("部件指标", "每个指标一张图 · 切换部件按需加载"));
       const available = COMPONENTS.filter((c) => (snap.intervals_ms || {})[c] != null || compRows.some((r) => r.component === c));
       const tabItems = available.map((c) => ({ key: c, label: c.toUpperCase() }));
       if (tabItems.length) {
@@ -323,47 +326,131 @@ const app = (() => {
         ui.append(chartArea, ui.skeleton("chart"));
         ui.append(chartSection, chartArea);
         root.appendChild(chartSection);
-        loadComponentChart(chartArea, name, state.component, snap, offline);
+        loadComponentChart(chartArea, snap, offline);
       }
     }
 
-    async function loadComponentChart(area, nodeName, component, snap, offline) {
+    async function loadComponentChart(area, snap, offline) {
+      const component = state.component;
+      const intervalMs = (snap.intervals_ms || {})[component] || 3000;
+
       if (offline) {
         ui.clear(area);
         ui.append(area, ui.banner("节点离线,部件指标不可按需加载", false));
         return;
       }
+
+      // 1) Render synchronously from the cached fetch: the 10s page refresh
+      //    then redraws the charts in a single paint instead of flashing a
+      //    skeleton while the background fetch is in flight.
+      const cached = state.compCache[component];
+      if (cached) {
+        renderCharts(area, cached, intervalMs);
+      } else {
+        ui.clear(area);
+        ui.append(area, ui.skeleton("chart"));
+      }
+
+      // 2) Fetch fresh data in the background; when the series set is
+      //    unchanged, update the live charts in place (no teardown, no
+      //    flicker). A changed set rebuilds the grid.
       let comp;
       try {
-        comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/${component}`);
+        comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(name)}/components/${component}`);
       } catch (err) {
-        ui.clear(area);
-        ui.append(area, ui.empty(err.status === 503 ? "节点离线,无法拉取部件指标" : `拉取失败:${err.message}`));
+        if (!cached) {
+          ui.clear(area);
+          ui.append(area, ui.empty(err.status === 503 ? "节点离线,无法拉取部件指标" : `拉取失败:${err.message}`));
+        }
         return;
       }
-      ui.clear(area);
-      const intervalMs = (snap.intervals_ms || {})[component] || 3000;
+      if (state.component !== component) return; // user switched tabs mid-fetch
+      state.compCache[component] = comp;
+      const prevKeys = cached ? Object.keys(cached.history || {}) : [];
+      const newKeys = Object.keys(comp.history || {});
+      const sameSet = prevKeys.length === newKeys.length && newKeys.every((k) => prevKeys.includes(k));
+      if (sameSet && state.chartCtrls.length) {
+        const byKey = {};
+        for (const s of historyToSeries(comp, intervalMs)) byKey[s.label] = s;
+        state.chartCtrls.forEach((entry) => {
+          const s = byKey[entry.key];
+          if (s) entry.ctrl.setData([s]);
+        });
+      } else {
+        renderCharts(area, comp, intervalMs);
+      }
+    }
+
+    // renderCharts builds one chart shell per metric series into container.
+    function renderCharts(container, comp, intervalMs) {
+      ui.clear(container);
+      destroyCharts();
       const series = historyToSeries(comp, intervalMs);
       if (!series.length) {
-        ui.append(area, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
+        ui.append(container, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
         return;
       }
-      const shell = ui.el("div", "chart-shell");
-      ui.append(area, shell);
-      const span = `${series[0].points.length} 点 · 约 ${Math.round(series[0].points.length * intervalMs / 1000)}s`;
-      state.chart = charts.renderChart(shell, {
-        title: `${component.toUpperCase()} 指标`,
-        sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
-        range: span,
-        series,
-      });
+      const grid = ui.el("div", "chart-grid");
+      for (const s of series) {
+        const meta = seriesMeta(s.label);
+        const shell = ui.el("div", "chart-shell");
+        ui.append(grid, shell);
+        const spanSec = Math.round(s.points.length * intervalMs / 1000);
+        const spanLabel = spanSec >= 60 ? `约 ${Math.round(spanSec / 60)} 分钟` : `约 ${spanSec} 秒`;
+        const ctrl = charts.renderChart(shell, {
+          title: meta.label,
+          sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
+          range: `${s.points.length} 点 · ${spanLabel}`,
+          series: [s],
+          unit: meta.unit,
+        });
+        state.chartCtrls.push({ key: s.label, ctrl });
+      }
+      ui.append(container, grid);
+    }
+
+    function destroyCharts() {
+      state.chartCtrls.forEach((entry) => entry.ctrl.destroy());
+      state.chartCtrls = [];
     }
 
     root.appendChild(ui.skeleton());
     return {
       refresh,
-      destroy() { if (state.chart) state.chart.destroy(); },
+      destroy() { destroyCharts(); },
     };
+  }
+
+  // Series display names + units for the per-metric charts (keys follow
+  // snapshot/series.go TrackedSeries; unknown keys fall back to the raw key).
+  const SERIES_META = {
+    cpu_usage: { label: "CPU 使用率", unit: "%" },
+    cpu_load_average: { label: "CPU 负载 (1m)" },
+    cpu_temperature: { label: "CPU 温度", unit: "°C" },
+    cpu_avg_freq: { label: "CPU 平均频率", unit: "MHz" },
+    memory_usage: { label: "内存使用率", unit: "%" },
+    memory_swap_usage: { label: "Swap 使用率", unit: "%" },
+    memory_swap_in: { label: "Swap 换入" },
+    memory_fragmentation: { label: "内存碎片化", unit: "%" },
+    disk_space_usage: { label: "磁盘空间使用率", unit: "%" },
+    disk_io_wait: { label: "磁盘 I/O Wait", unit: "%" },
+    disk_iops: { label: "磁盘 IOPS" },
+    disk_throughput: { label: "磁盘吞吐" },
+    gpu_utilization: { label: "GPU 利用率", unit: "%" },
+    gpu_memory_usage: { label: "GPU 显存使用率", unit: "%" },
+    gpu_temperature: { label: "GPU 温度", unit: "°C" },
+    npu_utilization: { label: "NPU 利用率", unit: "%" },
+    npu_memory_usage: { label: "NPU 显存使用率", unit: "%" },
+    npu_temperature: { label: "NPU 温度", unit: "°C" },
+    npu_power_draw: { label: "NPU 功耗", unit: "W" },
+    network_throughput: { label: "网络吞吐" },
+    network_packet_count: { label: "网络包速率" },
+    network_error_packets: { label: "网络错误包" },
+    network_dropped_packets: { label: "网络丢包" },
+  };
+
+  function seriesMeta(key) {
+    return SERIES_META[key] || { label: key, unit: "" };
   }
 
   function historyToSeries(comp, intervalMs) {

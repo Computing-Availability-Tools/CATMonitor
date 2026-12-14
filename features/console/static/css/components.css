@@ -287,6 +287,19 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .chart-body { height: 220px; position: relative; }
 
+/* Per-metric chart grid (one chart per series, console_UI.md §7.2). */
+.chart-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  gap: var(--sp-3);
+}
+
+.chart-grid .chart-body { height: 180px; }
+
+@media (max-width: 960px) {
+  .chart-grid { grid-template-columns: 1fr; }
+}
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {

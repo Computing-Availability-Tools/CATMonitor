@@ -121,6 +121,9 @@ const charts = (() => {
     ro.observe(body);
 
     function buildLegend() {
+      // Legend chips double as series toggles — pointless noise when the
+      // shell holds a single series (title already names it).
+      if (series.length < 2) return;
       ui.clear(legend);
       series.forEach((s, i) => {
         const chip = ui.el("span", "chip" + (state.hidden.has(i) ? " hidden" : ""));
