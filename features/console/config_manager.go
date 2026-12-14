@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"os"
@@ -80,7 +79,10 @@ func (m *ConfigManager) saveLocked() error {
 	if err := os.MkdirAll(filepath.Dir(m.path), 0o755); err != nil {
 		return fmt.Errorf("config dir: %w", err)
 	}
-	data, err := json.MarshalIndent(m.config, "", "  ")
+	// Use yaml.Marshal so field names match the yaml tags; yaml.Unmarshal
+	// on reload then finds them (json.Marshal would use Go field names like
+	// "Listen" which yaml tags can't match).
+	data, err := yaml.Marshal(m.config)
 	if err != nil {
 		return fmt.Errorf("marshal config: %w", err)
 	}
