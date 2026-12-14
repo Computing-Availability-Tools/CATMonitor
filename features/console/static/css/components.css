@@ -290,18 +290,29 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .chart-body { height: 220px; position: relative; }
 
-/* Per-metric chart grid (one chart per series, console_UI.md §7.2). */
+/* Per-metric chart grid: one full-width chart per row (console_UI.md §7.2). */
 .chart-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(420px, 1fr));
+  grid-template-columns: 1fr;
   gap: var(--sp-3);
 }
 
-.chart-grid .chart-body { height: 180px; }
+.chart-grid .chart-body { height: 200px; }
 
-@media (max-width: 960px) {
-  .chart-grid { grid-template-columns: 1fr; }
+/* Device filter dropdown in the chart shell's top-right corner. */
+.chart-select {
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+  font-size: var(--fs-12);
+  font-family: var(--font-ui);
+  padding: 3px 8px;
+  cursor: pointer;
 }
+
+.chart-select:hover { border-color: var(--border-strong); }
+.chart-select option { background: var(--bg-panel); color: var(--text-primary); }
 
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
@@ -413,6 +424,3 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .filter-chip:hover { color: var(--text-primary); }
 .filter-chip.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
-
-/* Per-device filter row above the chart grid. */
-.chart-filter { margin-bottom: var(--sp-3); }

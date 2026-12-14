@@ -203,8 +203,9 @@ const app = (() => {
     // compCache: component -> last fetched CompSnapshot (kills the refresh
     // flicker: charts re-render synchronously from cache, then update in
     // place). chartCtrls: live chart controllers for the current component.
-    // cardFilter: selected device in the per-card filter ("all" default).
-    const state = { component: null, compCache: {}, chartCtrls: [], cardFilter: "all" };
+    // filters: per-chart device filter value (baseKey -> "all" | "c:<card>"
+    // | "s:<card>.<chip>") — each chart filters independently.
+    const state = { component: null, compCache: {}, chartCtrls: [], filters: {} };
     const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
 
     async function refresh() {
@@ -333,7 +334,7 @@ const app = (() => {
         if (!state.component || !available.includes(state.component)) state.component = tabItems[0].key;
         ui.append(chartSection, ui.tabs(tabItems, state.component, (key) => {
           state.component = key;
-          state.cardFilter = "all"; // card ids belong to the previous component
+          state.filters = {}; // device ids belong to the previous component
           render(detail); // re-render is cheap and keeps state consistent
         }));
         const chartArea = ui.el("div");
@@ -402,7 +403,7 @@ const app = (() => {
         const fresh = historyToSeries(comp, intervalMs);
         const nextByChart = state.chartCtrls.map((entry) => {
           const entries = fresh.filter((s) => s.baseKey === entry.key);
-          const chartSeries = selectChartSeries(entries);
+          const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all");
           if (chartSeries.length !== entry.count) fits = false;
           const meta = seriesMeta(entry.key);
           return { entry, chartSeries, meta };
@@ -420,18 +421,27 @@ const app = (() => {
       renderCharts(area, comp, intervalMs);
     }
 
-    // Level selection for one metric group: "全部" draws one line per card
-    // (card-level series; a metric with no split falls back to the
-    // aggregate). A card view reveals the nested chip lines when the card
-    // reports them, else the card line.
-    function selectChartSeries(entries) {
-      if (state.cardFilter && state.cardFilter !== "all") {
-        const chipSeries = entries.filter((s) => s.card === state.cardFilter && s.chip != null);
-        const cardSeries = entries.filter((s) => s.card === state.cardFilter && s.chip == null);
-        return chipSeries.length ? chipSeries : cardSeries;
+    // Level selection for one metric group by the chart's filter value:
+    // "all" draws one line per card (card-level series; metrics without
+    // splits fall back to the aggregate), "c:<card>" the card line, and
+    // "s:<card>.<chip>" a single chip line (dual-chip cards).
+    function selectChartSeries(entries, filterValue) {
+      if (!filterValue || filterValue === "all") {
+        const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
+        return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
       }
-      const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
-      return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
+      if (filterValue.startsWith("c:")) {
+        const card = filterValue.slice(2);
+        return entries.filter((s) => s.card === card && s.chip == null);
+      }
+      if (filterValue.startsWith("s:")) {
+        const dev = filterValue.slice(2);
+        const dot = dev.indexOf(".");
+        const card = dot >= 0 ? dev.slice(0, dot) : dev;
+        const chip = dot >= 0 ? dev.slice(dot + 1) : null;
+        return entries.filter((s) => s.card === card && s.chip === chip);
+      }
+      return [];
     }
 
     // Device filter label prefix per component (NPU/GPU cards, disks,
@@ -450,17 +460,36 @@ const app = (() => {
       return prefix ? `${prefix} ${id}` : id;
     }
 
+    // Dropdown options for one metric group: 全部 + one entry per card, with
+    // chip sub-options only when the card actually has several chips.
+    function filterOptions(entries, component) {
+      const options = [{ label: "全部", value: "all" }];
+      const cards = [...new Set(entries.filter((s) => s.card != null).map((s) => s.card))]
+        .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
+      for (const card of cards) {
+        const chips = [...new Set(entries.filter((s) => s.card === card && s.chip != null).map((s) => s.chip))]
+          .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
+        options.push({ label: deviceLabel(component, card), value: "c:" + card });
+        if (chips.length > 1) {
+          for (const chip of chips) {
+            options.push({ label: `${deviceLabel(component, card)} · 芯片 ${chip}`, value: "s:" + card + "." + chip });
+          }
+        }
+      }
+      return options;
+    }
+
     function chartSeriesLabel(s, meta, component) {
       if (s.chip != null) return `芯片 ${s.chip}`;
       if (s.card != null) return deviceLabel(component, s.card);
       return meta.label;
     }
 
-    // renderCharts builds one chart per metric into container. When the
-    // component carries per-device split series (npu_temperature@2 ...), a
-    // device filter renders above the grid: "全部" draws every device as its
-    // own line (color-coded, legend toggles); picking a device draws only it
-    // (revealing its chips on dual-chip hardware).
+    // renderCharts builds one full-width chart per metric into container.
+    // Each chart carries its own device-filter dropdown in its top-right
+    // corner (全部 = one line per card; a device = that device's line; chip
+    // entries appear for dual-chip cards). Metrics without split series
+    // render a single aggregate line and no dropdown.
     function renderCharts(container, comp, intervalMs) {
       ui.clear(container);
       destroyCharts();
@@ -468,19 +497,6 @@ const app = (() => {
       if (!series.length) {
         ui.append(container, ui.empty("该部件暂无趋势序列(tracked series 见 snapshot/series.go)"));
         return;
-      }
-
-      const cards = [...new Set(series.filter((s) => s.card).map((s) => s.card))]
-        .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
-      if (cards.length) {
-        const filter = ui.filterGroup(
-          [{ label: "全部", value: "all" }, ...cards.map((c) => ({ label: deviceLabel(comp.component, c), value: c }))],
-          state.cardFilter || "all",
-          (v) => { state.cardFilter = v; renderCharts(container, comp, intervalMs); },
-        );
-        const filterWrap = ui.el("div", "chart-filter");
-        ui.append(filterWrap, filter);
-        ui.append(container, filterWrap);
       }
 
       // Group series by metric key, preserving first-appearance order.
@@ -492,7 +508,8 @@ const app = (() => {
 
       const grid = ui.el("div", "chart-grid");
       for (const [baseKey, entries] of groups) {
-        const chartSeries = selectChartSeries(entries);
+        const filterValue = state.filters[baseKey] || "all";
+        const chartSeries = selectChartSeries(entries, filterValue);
         if (!chartSeries.length) continue;
         const meta = seriesMeta(baseKey);
         const shell = ui.el("div", "chart-shell");
@@ -505,6 +522,14 @@ const app = (() => {
           range: `${chartSeries[0].points.length} 点 · ${spanLabel}`,
           unit: meta.unit,
           series: chartSeries.map((s) => ({ label: chartSeriesLabel(s, meta, comp.component), points: s.points })),
+          filter: {
+            options: filterOptions(entries, comp.component),
+            value: filterValue,
+            onChange: (v) => {
+              state.filters[baseKey] = v;
+              renderCharts(container, comp, intervalMs);
+            },
+          },
         });
         state.chartCtrls.push({ key: baseKey, count: chartSeries.length, ctrl });
       }

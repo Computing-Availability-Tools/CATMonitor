@@ -22,8 +22,10 @@ const charts = (() => {
   }
 
   /**
-   * renderChart(container, { title, sub, range, series })
+   * renderChart(shell, { title, sub, range, unit, series, filter })
    * series: [{ label, points: [[t, v], ...] (sorted, same x grid), unit }]
+   * filter (optional): { options: [{label, value}], value, onChange } —
+   * rendered as a dropdown in the shell's top-right corner (device filter).
    * Returns a controller { setData(series), destroy() }.
    */
   function renderChart(shell, opts) {
@@ -33,6 +35,19 @@ const charts = (() => {
       ui.el("span", "chart-title", opts.title || ""),
       ui.el("span", "chart-sub", opts.sub || ""));
     if (opts.range) ui.append(head, ui.el("span", "chart-range", opts.range));
+    if (opts.filter && opts.filter.options && opts.filter.options.length > 1) {
+      const select = document.createElement("select");
+      select.className = "chart-select";
+      for (const o of opts.filter.options) {
+        const option = document.createElement("option");
+        option.value = o.value;
+        option.textContent = o.label;
+        if (o.value === opts.filter.value) option.selected = true;
+        ui.append(select, option);
+      }
+      select.addEventListener("change", () => opts.filter.onChange(select.value));
+      ui.append(head, select);
+    }
 
     const body = ui.el("div", "chart-body");
     const legend = ui.el("div", "chart-legend");
