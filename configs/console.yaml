@@ -26,11 +26,14 @@ notify:
   webhook_url: ""
 
 # 静态节点表。addr 为节点 daemon exporter 地址(缺省端口自动补 :19320);
-# labels 为自由键值,用于界面展示与后续分组视图。
+# labels 为自由键值,用于界面展示与后续分组视图;web_url 可选,指向该节点
+# 的 catmonitor-web 仪表盘(NAT 部署时为其分配的公网地址),设置后 UI 的
+# 节点卡片/列表/详情页会显示"Web ↗"跳转按钮(新窗口打开)。
 nodes:
   - name: train-node-01
     addr: "10.0.0.11:19320"
     interval: 15s        # 可选:覆盖默认轮询周期
+    web_url: "http://10.0.0.11:19322"   # 可选:该节点的 catmonitor-web
     labels:
       cluster: train-a
       room: "A1-03"

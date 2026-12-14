@@ -91,6 +91,8 @@ type NodeSummary struct {
 	ServerType  string            `json:"server_type"`
 	LastSuccess *time.Time        `json:"last_success"`
 	StalenessMS int64             `json:"staleness_ms"`
+	// WebURL optionally links to the node's catmonitor-web dashboard.
+	WebURL string `json:"web_url,omitempty"`
 }
 
 // FleetSummary aggregates the fleet KPIs for the overview header.
@@ -148,6 +150,7 @@ func (s *FleetStore) Overview() Overview {
 			Name:   v.Name,
 			Labels: v.Labels,
 			Status: string(v.Status),
+			WebURL: v.WebURL,
 		}
 		if v.Latest != nil {
 			score := v.Latest.Health.Score
@@ -198,6 +201,8 @@ type NodeDetailInfo struct {
 	LastAttempt *time.Time        `json:"last_attempt"`
 	FailCount   int               `json:"fail_count"`
 	StalenessMS int64             `json:"staleness_ms"`
+	// WebURL optionally links to the node's catmonitor-web dashboard.
+	WebURL string `json:"web_url,omitempty"`
 }
 
 // NodeDetail is the GET /api/v1/nodes/{name} payload: node state plus the
@@ -219,6 +224,7 @@ func (s *FleetStore) NodeDetail(name string) (*NodeDetail, bool) {
 		Labels:    v.Labels,
 		Status:    string(v.Status),
 		FailCount: v.FailCount,
+		WebURL:    v.WebURL,
 	}, Snapshot: v.Latest}
 	if !v.LastSuccess.IsZero() {
 		t := v.LastSuccess

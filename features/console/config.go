@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strings"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -58,6 +59,10 @@ type NodeConfig struct {
 	Addr     string            `yaml:"addr"`
 	Interval time.Duration     `yaml:"interval"`
 	Labels   map[string]string `yaml:"labels"`
+	// WebURL optionally points at the node's catmonitor-web dashboard. NAT
+	// deployments put it on a mapped public port; the UI renders a jump
+	// button when set.
+	WebURL string `yaml:"web_url"`
 }
 
 // ConsoleConfig mirrors configs/console.yaml.
@@ -192,6 +197,9 @@ func validate(cfg *ConsoleConfig) error {
 		}
 		if n.Interval < time.Second {
 			return fmt.Errorf("node %q interval (%s) must be >= 1s", n.Name, n.Interval)
+		}
+		if n.WebURL != "" && !strings.HasPrefix(n.WebURL, "http://") && !strings.HasPrefix(n.WebURL, "https://") {
+			return fmt.Errorf("node %q web_url must start with http:// or https://", n.Name)
 		}
 	}
 	return nil

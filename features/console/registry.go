@@ -39,6 +39,7 @@ type NodeView struct {
 	Addr        string
 	Labels      map[string]string
 	Interval    time.Duration
+	WebURL      string
 	Status      NodeStatus
 	LastSuccess time.Time
 	LastAttempt time.Time
@@ -165,6 +166,7 @@ func (st *NodeState) view() NodeView {
 		Addr:        st.Config.Addr,
 		Labels:      labels,
 		Interval:    st.Config.Interval,
+		WebURL:      st.Config.WebURL,
 		Status:      st.Status,
 		LastSuccess: st.LastSuccess,
 		LastAttempt: st.LastAttempt,

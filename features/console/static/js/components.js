@@ -95,12 +95,29 @@ const ui = (() => {
   function nodeGrid(nodes) {
     const grid = el("div", "node-grid");
     for (const n of nodes) {
-      const card = el("a", "node-card");
-      card.href = `#/node/${encodeURIComponent(n.name)}`;
+      // div[role=link] (not <a>) so the per-node Web link can nest legally.
+      const card = el("div", "node-card");
       card.dataset.status = n.status;
+      card.setAttribute("role", "link");
+      card.tabIndex = 0;
+      const openDetail = () => { location.hash = `#/node/${encodeURIComponent(n.name)}`; };
+      card.addEventListener("click", openDetail);
+      card.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openDetail(); }
+      });
 
       const row1 = el("div", "row1");
       append(row1, el("span", "node-name", n.name), statusBadge(n.status));
+      if (n.web_url) {
+        const web = el("a", "web-link", "Web ↗");
+        web.href = n.web_url;
+        web.target = "_blank";
+        web.rel = "noopener";
+        web.title = "打开该节点的 catmonitor-web 仪表盘(新窗口)";
+        web.addEventListener("click", (e) => e.stopPropagation());
+        web.addEventListener("keydown", (e) => e.stopPropagation());
+        append(row1, web);
+      }
 
       const row2 = el("div", "row2");
       const score = el("span", "score", n.score != null ? String(n.score) : "—");

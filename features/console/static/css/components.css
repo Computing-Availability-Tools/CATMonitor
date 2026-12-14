@@ -120,6 +120,26 @@
 .badge.off { background: var(--offline-soft); color: var(--offline); border: 1px solid rgba(107, 114, 128, 0.4); }
 .badge.info { background: var(--accent-soft); color: var(--accent); border: 1px solid rgba(76, 141, 255, 0.4); }
 
+/* Per-node catmonitor-web jump link (cards, tables, detail header) */
+.web-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 3px;
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--accent);
+  background: var(--accent-soft);
+  border: 1px solid rgba(76, 141, 255, 0.4);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.web-link:hover { border-color: var(--accent); text-decoration: none; }
+.node-card .web-link { flex: none; margin-left: var(--sp-2); }
+
 /* Fleet distribution bar ---------------------------------------------- */
 
 .dist-bar {

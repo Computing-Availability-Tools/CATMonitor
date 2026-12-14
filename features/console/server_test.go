@@ -15,7 +15,7 @@ func TestServerAPI(t *testing.T) {
 	nodeTS := newSnapshotServer(t) // stands in for the node daemon's exporter
 	cfg := DefaultConfig()
 	cfg.Nodes = []NodeConfig{
-		{Name: "node-a", Addr: tsAddr(nodeTS), Labels: map[string]string{"cluster": "train"}},
+		{Name: "node-a", Addr: tsAddr(nodeTS), Labels: map[string]string{"cluster": "train"}, WebURL: "http://example:19322"},
 		{Name: "node-b", Addr: "127.0.0.1:1"},
 	}
 	events := NewEventLog("", 100, discardLogger())
@@ -51,6 +51,7 @@ func TestServerAPI(t *testing.T) {
 		} `json:"fleet"`
 		Nodes []struct {
 			Name, Status, Grade string
+			WebURL              string `json:"web_url"`
 			Score               *int
 		} `json:"nodes"`
 	}
@@ -66,6 +67,12 @@ func TestServerAPI(t *testing.T) {
 	}
 	if ov.Nodes[0].Score == nil || *ov.Nodes[0].Score != 92 {
 		t.Errorf("node-a score = %v", ov.Nodes[0].Score)
+	}
+	if ov.Nodes[0].WebURL != "http://example:19322" {
+		t.Errorf("node-a web_url = %q, want passthrough", ov.Nodes[0].WebURL)
+	}
+	if ov.Nodes[1].WebURL != "" {
+		t.Errorf("node-b web_url = %q, want empty omitted", ov.Nodes[1].WebURL)
 	}
 
 	// Node detail: state + last known snapshot.

@@ -168,6 +168,7 @@ const app = (() => {
           { key: "server_type", label: "类型" },
           { key: "labels", label: "标签", render: (v) => labelsChips(v) },
           { key: "staleness_ms", label: "新鲜度", align: "right", render: (v) => ui.el("span", "muted", fmt.ago(v)) },
+          { key: "web_url", label: "Web", render: (v) => v ? webLink(v) : ui.el("span", "muted", "—") },
         ],
         rows,
         sortBy: state.sortBy,
@@ -228,6 +229,13 @@ const app = (() => {
       ui.append(header, ui.el("h2", null, name), ui.statusBadge(detail.node.status));
       for (const [k, v] of Object.entries(detail.node.labels || {})) {
         ui.append(header, ui.el("span", "tag", `${k}: ${v}`));
+      }
+      if (detail.node.web_url) {
+        const web = ui.el("a", "web-link", "打开 Web 仪表盘 ↗");
+        web.href = detail.node.web_url;
+        web.target = "_blank";
+        web.rel = "noopener";
+        ui.append(header, web);
       }
       ui.append(header, ui.el("span", "muted", `数据新鲜度 ${fmt.ago(detail.node.staleness_ms)}`));
       root.appendChild(header);
@@ -466,6 +474,14 @@ const app = (() => {
     if (!values.length) return ui.el("span", "muted", "—");
     for (const v of values.slice(0, 3)) ui.append(span, ui.el("span", "tag", v));
     return span;
+  }
+
+  function webLink(url) {
+    const a = ui.el("a", "web-link", "Web ↗");
+    a.href = url;
+    a.target = "_blank";
+    a.rel = "noopener";
+    return a;
   }
 
   function renderError(err) {

@@ -105,6 +105,10 @@ nodes: []
 poll: {interval: 15s, offline_after: 10s}
 nodes: []
 `, "offline_after"},
+		{"invalid web_url scheme", `
+nodes:
+  - {name: a, addr: "10.0.0.1", web_url: "ftp://x:1"}
+`, "web_url must start with http"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
