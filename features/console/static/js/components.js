@@ -260,7 +260,7 @@ const ui = (() => {
   };
 
   const SPEC_METRIC_NAMES = {
-    cpu_num: "逻辑核数", core_num: "物理核数", numa_node_num: "NUMA 节点数", numa_core_num: "NUMA 核数",
+    cpu_num: "CPU 路数", core_num: "物理核数", numa_node_num: "NUMA 节点数", numa_core_num: "NUMA 核数",
     min_freq: "最低频率", max_freq: "最高频率",
     l1d_cache_size: "L1d 缓存", l1i_cache_size: "L1i 缓存", l2_cache_size: "L2 缓存", l3_cache_size: "L3 缓存",
     module_num: "内存条数", module_size: "单条容量", process_count: "进程数",
