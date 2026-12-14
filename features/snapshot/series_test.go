@@ -141,6 +141,57 @@ func TestUpdateHistorySplitSeries(t *testing.T) {
 	}
 }
 
+// A dual-chip card (same npu_id, chip_id 0 and 1) emits three levels beside
+// the aggregate: card (max across its chips, "@<npu>") and per-chip
+// ("@<npu>.<chip>"). Consumers show "all" at card level and reveal chips
+// inside a card view.
+func TestUpdateHistorySplitNestedChips(t *testing.T) {
+	h := NewHistory(60)
+	hist := h.Update([]collector.Metric{
+		metric("npu", "temperature", 53, map[string]string{"npu_id": "0", "chip_id": "0"}),
+		metric("npu", "temperature", 57, map[string]string{"npu_id": "0", "chip_id": "1"}),
+		metric("npu", "temperature", 44, map[string]string{"npu_id": "5", "chip_id": "0"}),
+		metric("npu", "temperature", 40, map[string]string{"npu_id": "7"}), // no chip_id label
+	})
+
+	cases := []struct {
+		key  string
+		want []float64
+	}{
+		{"npu_temperature", []float64{57}},   // aggregate max across everything
+		{"npu_temperature@0", []float64{57}}, // card 0 = max(53 chip0, 57 chip1)
+		{"npu_temperature@0.0", []float64{53}},
+		{"npu_temperature@0.1", []float64{57}},
+		{"npu_temperature@5", []float64{44}}, // single-chip card
+		{"npu_temperature@5.0", []float64{44}},
+	}
+	for _, c := range cases {
+		got, ok := hist[c.key]
+		if !ok {
+			t.Errorf("history[%q] not produced", c.key)
+			continue
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+			continue
+		}
+		for i := range c.want {
+			if got[i] != c.want[i] {
+				t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+				break
+			}
+		}
+	}
+
+	// Metrics without the chip label still join card + aggregate levels only.
+	if _, ok := hist["npu_temperature@7"]; !ok {
+		t.Error("card-level key must exist for metrics without chip_id")
+	}
+	if _, ok := hist["npu_temperature@7.0"]; ok {
+		t.Error("metrics missing chip_id must not emit chip-level keys")
+	}
+}
+
 func TestUpdateHistoryV02Metrics(t *testing.T) {
 	h := NewHistory(60)
 	metrics := []collector.Metric{

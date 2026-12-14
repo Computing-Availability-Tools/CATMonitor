@@ -25,6 +25,12 @@ type seriesSpec struct {
 	// know plain keys (web sparklines); split keys let richer consumers
 	// (console) filter per device.
 	split string
+	// split2 optionally nests a second level below split (keyed
+	// "<key>@<split>.<split2>", e.g. npu_temperature@0.1 = NPU 0, chip 1).
+	// Metrics missing either label simply skip the nested level. Consumers
+	// render "all" at the split level (one line per device) and reveal the
+	// nested level inside a device view.
+	split2 string
 }
 
 // TrackedSeries is the single place to extend which metrics get trend history.
@@ -38,10 +44,10 @@ var TrackedSeries = []seriesSpec{
 	{component: "gpu", name: "utilization", key: "gpu_utilization", mode: 1},
 	{component: "gpu", name: "memory_usage", key: "gpu_memory_usage", mode: 1},
 	{component: "gpu", name: "temperature", key: "gpu_temperature", mode: 1},
-	{component: "npu", name: "utilization", key: "npu_utilization", mode: 1, split: "npu_id"},
-	{component: "npu", name: "temperature", key: "npu_temperature", mode: 1, split: "npu_id"},
-	{component: "npu", name: "memory_usage", key: "npu_memory_usage", mode: 1, split: "npu_id"},
-	{component: "npu", name: "power_draw", key: "npu_power_draw", mode: 1, split: "npu_id"},
+	{component: "npu", name: "utilization", key: "npu_utilization", mode: 1, split: "npu_id", split2: "chip_id"},
+	{component: "npu", name: "temperature", key: "npu_temperature", mode: 1, split: "npu_id", split2: "chip_id"},
+	{component: "npu", name: "memory_usage", key: "npu_memory_usage", mode: 1, split: "npu_id", split2: "chip_id"},
+	{component: "npu", name: "power_draw", key: "npu_power_draw", mode: 1, split: "npu_id", split2: "chip_id"},
 	// v0.2.0 source-layer metrics. Hardware-dependent: a series only appears
 	// once its source produces a value (e.g. ipmi/mce/dmidecode absent => no
 	// data, never an error). Mode 1 = max across devices/sockets/zones.
@@ -108,7 +114,10 @@ func NewHistory(cap int) *History {
 // Update appends one point per tracked series (max across matching entries
 // where configured) into the ring buffer and returns a copy. Specs with a
 // split label additionally append one point per distinct device (keyed
-// "<key>@<device>") beside the aggregate series.
+// "<key>@<device>"), and with split2 a nested per-sub-device level
+// ("<key>@<device>.<subdevice>", e.g. per chip within an NPU card) — each
+// level applying the spec's mode (max/first) within its own scope, beside
+// the aggregate series.
 func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -117,6 +126,18 @@ func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 		var found float64 = -1
 		splitFound := map[string]float64{}
 		var splitOrder []string
+		split2Found := map[string]float64{}
+		var split2Order []string
+		// acc accumulates one split level under the spec's mode
+		// (mode 1 = max, mode 0 = first matching).
+		acc := func(dst map[string]float64, order *[]string, k string, val float64) {
+			if _, seen := dst[k]; !seen {
+				*order = append(*order, k)
+			}
+			if cur, seen := dst[k]; !seen || (spec.mode == 1 && val > cur) {
+				dst[k] = val
+			}
+		}
 		for _, m := range metrics {
 			if m.Component != spec.component || m.Name != spec.name {
 				continue
@@ -146,24 +167,19 @@ func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 					found = m.Value
 				}
 			}
-			if spec.split != "" {
-				v, ok := m.Labels[spec.split]
-				if !ok || v == "" {
-					continue // cannot join a per-device series
-				}
-				if _, seen := splitFound[v]; !seen {
-					splitOrder = append(splitOrder, v)
-				}
-				switch spec.mode {
-				case 1:
-					if cur, seen := splitFound[v]; !seen || m.Value > cur {
-						splitFound[v] = m.Value
-					}
-				default:
-					if _, seen := splitFound[v]; !seen {
-						splitFound[v] = m.Value
-					}
-				}
+			if spec.split == "" {
+				continue
+			}
+			v, ok := m.Labels[spec.split]
+			if !ok || v == "" {
+				continue // cannot join a per-device series
+			}
+			acc(splitFound, &splitOrder, v, m.Value)
+			if spec.split2 == "" {
+				continue
+			}
+			if c, ok2 := m.Labels[spec.split2]; ok2 && c != "" {
+				acc(split2Found, &split2Order, v+"."+c, m.Value)
 			}
 		}
 		if found < 0 {
@@ -172,6 +188,9 @@ func (h *History) Update(metrics []collector.Metric) map[string][]float64 {
 		h.appendPoint(spec.key, found)
 		for _, v := range splitOrder {
 			h.appendPoint(spec.key+"@"+v, splitFound[v])
+		}
+		for _, ck := range split2Order {
+			h.appendPoint(spec.key+"@"+ck, split2Found[ck])
 		}
 	}
 

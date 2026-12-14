@@ -396,19 +396,13 @@ const app = (() => {
       const sameSet = prevKeys.length === newKeys.length && newKeys.every((k) => prevKeys.includes(k));
       if (sameSet && state.chartCtrls.length) {
         // In-place update; uPlot fixes the series count at construction, so a
-        // changed card count (card dropped / reappeared) falls back to a
-        // rebuild below.
+        // changed level selection (card dropped / reappeared) falls back to
+        // a rebuild below.
         let fits = true;
         const fresh = historyToSeries(comp, intervalMs);
         const nextByChart = state.chartCtrls.map((entry) => {
           const entries = fresh.filter((s) => s.baseKey === entry.key);
-          let chartSeries;
-          if (state.cardFilter && state.cardFilter !== "all") {
-            chartSeries = entries.filter((s) => s.card === state.cardFilter);
-          } else {
-            const cardSeries = entries.filter((s) => s.card);
-            chartSeries = cardSeries.length ? cardSeries : entries.filter((s) => !s.card);
-          }
+          const chartSeries = selectChartSeries(entries);
           if (chartSeries.length !== entry.count) fits = false;
           const meta = seriesMeta(entry.key);
           return { entry, chartSeries, meta };
@@ -416,7 +410,7 @@ const app = (() => {
         if (fits) {
           nextByChart.forEach(({ entry, chartSeries, meta }) => {
             entry.ctrl.setData(chartSeries.map((s) => ({
-              label: s.card != null ? `卡 ${s.card}` : meta.label,
+              label: chartSeriesLabel(s, meta),
               points: s.points,
             })));
           });
@@ -426,10 +420,31 @@ const app = (() => {
       renderCharts(area, comp, intervalMs);
     }
 
+    // Level selection for one metric group: "全部" draws one line per card
+    // (card-level series; a metric with no split falls back to the
+    // aggregate). A card view reveals the nested chip lines when the card
+    // reports them, else the card line.
+    function selectChartSeries(entries) {
+      if (state.cardFilter && state.cardFilter !== "all") {
+        const chipSeries = entries.filter((s) => s.card === state.cardFilter && s.chip != null);
+        const cardSeries = entries.filter((s) => s.card === state.cardFilter && s.chip == null);
+        return chipSeries.length ? chipSeries : cardSeries;
+      }
+      const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
+      return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
+    }
+
+    function chartSeriesLabel(s, meta) {
+      if (s.chip != null) return `芯片 ${s.chip}`;
+      if (s.card != null) return `卡 ${s.card}`;
+      return meta.label;
+    }
+
     // renderCharts builds one chart per metric into container. When the
     // component carries per-device split series (npu_temperature@2 ...), a
     // device filter renders above the grid: "全部" draws every device as its
-    // own line (color-coded, legend toggles); picking a device draws only it.
+    // own line (color-coded, legend toggles); picking a device draws only it
+    // (revealing its chips on dual-chip hardware).
     function renderCharts(container, comp, intervalMs) {
       ui.clear(container);
       destroyCharts();
@@ -461,14 +476,7 @@ const app = (() => {
 
       const grid = ui.el("div", "chart-grid");
       for (const [baseKey, entries] of groups) {
-        let chartSeries;
-        if (state.cardFilter && state.cardFilter !== "all") {
-          chartSeries = entries.filter((s) => s.card === state.cardFilter);
-        } else {
-          const cardSeries = entries.filter((s) => s.card);
-          const aggregate = entries.filter((s) => !s.card);
-          chartSeries = cardSeries.length ? cardSeries : aggregate;
-        }
+        const chartSeries = selectChartSeries(entries);
         if (!chartSeries.length) continue;
         const meta = seriesMeta(baseKey);
         const shell = ui.el("div", "chart-shell");
@@ -480,10 +488,7 @@ const app = (() => {
           sub: `${comp.component} · 最新快照 ${fmt.timeHM(comp.timestamp)}`,
           range: `${chartSeries[0].points.length} 点 · ${spanLabel}`,
           unit: meta.unit,
-          series: chartSeries.map((s) => ({
-            label: s.card != null ? `卡 ${s.card}` : meta.label,
-            points: s.points,
-          })),
+          series: chartSeries.map((s) => ({ label: chartSeriesLabel(s, meta), points: s.points })),
         });
         state.chartCtrls.push({ key: baseKey, count: chartSeries.length, ctrl });
       }
@@ -534,8 +539,9 @@ const app = (() => {
     return SERIES_META[key] || { label: key, unit: "" };
   }
 
-  // History keys are "<key>" (aggregate) or "<key>@<device>" (split series,
-  // e.g. npu_temperature@2). historyToSeries parses both apart.
+  // History keys are "<key>" (aggregate), "<key>@<card>" (per device) or
+  // "<key>@<card>.<chip>" (per sub-device, e.g. chip within an NPU card).
+  // historyToSeries parses all three apart.
   function historyToSeries(comp, intervalMs) {
     const nowSec = Date.now() / 1000;
     const intervalSec = intervalMs / 1000;
@@ -544,9 +550,20 @@ const app = (() => {
       if (!values || !values.length) continue;
       const at = key.indexOf("@");
       const baseKey = at >= 0 ? key.slice(0, at) : key;
-      const card = at >= 0 ? key.slice(at + 1) : null;
+      let card = null;
+      let chip = null;
+      if (at >= 0) {
+        const dev = key.slice(at + 1);
+        const dot = dev.indexOf(".");
+        if (dot >= 0) {
+          card = dev.slice(0, dot);
+          chip = dev.slice(dot + 1);
+        } else {
+          card = dev;
+        }
+      }
       const points = values.map((v, i) => [nowSec - (values.length - 1 - i) * intervalSec, v]);
-      series.push({ key, baseKey, card, points });
+      series.push({ key, baseKey, card, chip, points });
     }
     return series;
   }
