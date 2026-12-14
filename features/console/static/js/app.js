@@ -359,6 +359,21 @@ const app = (() => {
     async function loadComponentChart(area, snap, offline) {
       const component = state.component;
       const intervalMs = (snap.intervals_ms || {})[component] || 3000;
+      // Interface up/down from the latest metric batch (network only) —
+      // shared by the immediate cache render and the background refresh.
+      const ifaceStatus = {};
+      if (component === "network") {
+        for (const m of (cached && cached.metrics) || []) {
+          if (m.name === "interface_status" && m.labels && m.labels.interface) {
+            ifaceStatus[m.labels.interface] = m.labels.status || "";
+          }
+        }
+        for (const m of comp.metrics || []) {
+          if (m.name === "interface_status" && m.labels && m.labels.interface) {
+            ifaceStatus[m.labels.interface] = m.labels.status || "";
+          }
+        }
+      }
 
       if (offline) {
         ui.clear(area);
@@ -527,7 +542,6 @@ const app = (() => {
           }
         }
       }
-
       // Group series by metric key, then order the groups by the intended
       // per-component chart order (history keys arrive alphabetically).
       const groups = new Map();
