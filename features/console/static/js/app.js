@@ -869,7 +869,7 @@ const app = (() => {
           columns: [
             { key: "name", label: "名称" },
             { key: "addr", label: "地址" },
-            { key: "labels", label: "标签", render: (v) => labelsText(v) },
+            { key: "labels", label: "标签", render: (v) => ui.el("span", "muted", labelsText(v)) },
             { key: "_actions", label: "操作", render: (v, row) => {
               const btn = ui.el("button", "btn-danger", "删除");
               btn.addEventListener("click", () => removeNode(row.name));
