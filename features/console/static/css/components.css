@@ -290,14 +290,18 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .chart-body { height: 220px; position: relative; }
 
-/* Per-metric chart grid: one full-width chart per row (console_UI.md §7.2). */
+/* Per-metric chart grid: two charts per row, one column on narrow screens. */
 .chart-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: repeat(2, 1fr);
   gap: var(--sp-3);
 }
 
 .chart-grid .chart-body { height: 200px; }
+
+@media (max-width: 960px) {
+  .chart-grid { grid-template-columns: 1fr; }
+}
 
 /* Device filter dropdown in the chart shell's top-right corner. */
 .chart-select {
