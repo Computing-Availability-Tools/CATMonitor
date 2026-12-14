@@ -314,7 +314,11 @@ const app = (() => {
       // Component metrics with on-demand charts (one chart per metric).
       const chartSection = ui.el("div", "section");
       ui.append(chartSection, sectionTitle("部件指标", "每个指标一张图 · 切换部件按需加载"));
-      const available = COMPONENTS.filter((c) => (snap.intervals_ms || {})[c] != null || compRows.some((r) => r.component === c));
+      // Only components that actually produce data get a tab: health
+      // components is the proxy (a component with no collected metrics never
+      // appears there), so GPU-less machines hide the GPU tab instead of
+      // showing a dead tab that answers "no data".
+      const available = COMPONENTS.filter((c) => compRows.some((r) => r.component === c));
       const tabItems = available.map((c) => ({ key: c, label: c.toUpperCase() }));
       if (tabItems.length) {
         if (!state.component || !available.includes(state.component)) state.component = tabItems[0].key;
@@ -360,7 +364,11 @@ const app = (() => {
       } catch (err) {
         if (!cached) {
           ui.clear(area);
-          ui.append(area, ui.empty(err.status === 503 ? "节点离线,无法拉取部件指标" : `拉取失败:${err.message}`));
+          let message;
+          if (err.status === 503) message = "节点离线,无法拉取部件指标";
+          else if (err.status === 404) message = "该部件暂无数据(无此硬件或未采集)";
+          else message = `拉取失败:${err.message}`;
+          ui.append(area, ui.empty(message));
         }
         return;
       }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -113,6 +114,15 @@ func (s *Server) handleComponent(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	comp, err := s.probe.FetchComp(ctx, detail.Node.Addr, component)
 	if err != nil {
+		// A 404 from the node means no snapshot file exists for this
+		// component: typically no such hardware, the collector is disabled,
+		// or every metric was filtered out — an expected empty state, not a
+		// fetch failure.
+		var se *httpStatusError
+		if errors.As(err, &se) && se.status == http.StatusNotFound {
+			writeJSON(w, http.StatusNotFound, map[string]string{"error": "no component data"})
+			return
+		}
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "node fetch failed"})
 		return
 	}

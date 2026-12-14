@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -110,6 +111,21 @@ func TestServerAPI(t *testing.T) {
 		t.Errorf("offline passthrough = %d, want 503", resp.StatusCode)
 	}
 
+	// A component with no snapshot file on the node (e.g. no GPU hardware)
+	// maps the node's 404 to a console 404 with a clear message, not a
+	// generic fetch failure.
+	resp, err = client.Get(srv.URL + "/api/v1/nodes/node-a/components/gpu")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readAllBody(t, resp)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Errorf("missing component = %d, want 404", resp.StatusCode)
+	}
+	if !strings.Contains(body, "no component data") {
+		t.Errorf("missing component body = %q, want 'no component data'", body)
+	}
+
 	// Unknown node: 404; invalid name: 400.
 	resp, err = client.Get(srv.URL + "/api/v1/nodes/missing")
 	if err != nil {
@@ -169,6 +185,16 @@ func newEmptyStore(t *testing.T) *FleetStore {
 	cfg := DefaultConfig()
 	cfg.Nodes = []NodeConfig{{Name: "solo", Addr: "127.0.0.1:19320"}}
 	return NewFleetStore(&cfg, NewEventLog("", 10, discardLogger()), func(Event) {}, discardLogger())
+}
+
+func readAllBody(t *testing.T, resp *http.Response) string {
+	t.Helper()
+	defer resp.Body.Close()
+	data, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(data)
 }
 
 func fetchJSON(t *testing.T, client *http.Client, url string, out any) {

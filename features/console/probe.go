@@ -15,6 +15,19 @@ import (
 // snapshots carry metric batches and stay well below this).
 const maxBodyBytes = 64 << 20
 
+// httpStatusError carries a non-200 upstream status so callers can
+// distinguish "no snapshot file for this component" (404 — typically no such
+// hardware, collector disabled, or all metrics filtered out) from real
+// transport failures.
+type httpStatusError struct {
+	url    string
+	status int
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("request %s: status %d", e.url, e.status)
+}
+
 // Probe is the data-source seam: today an HTTP GET against the node
 // exporter's read-only snapshot routes; Phase 1/2 add the faultsub-event
 // probe and the push receiver behind the same interface.
@@ -69,7 +82,7 @@ func (p *HTTPSnapshotProbe) fetch(ctx context.Context, url string, out any) erro
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
-		return fmt.Errorf("request %s: status %d", url, resp.StatusCode)
+		return &httpStatusError{url: url, status: resp.StatusCode}
 	}
 	dec := json.NewDecoder(io.LimitReader(resp.Body, maxBodyBytes))
 	if err := dec.Decode(out); err != nil {

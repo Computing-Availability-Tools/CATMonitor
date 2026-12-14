@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -71,6 +72,11 @@ func TestProbeFetch(t *testing.T) {
 
 	if _, err := probe.FetchComp(context.Background(), tsAddr(ts), "gpu"); err == nil {
 		t.Error("missing component must be an error")
+	} else {
+		var se *httpStatusError
+		if !errors.As(err, &se) || se.status != http.StatusNotFound {
+			t.Errorf("missing component error = %v, want httpStatusError 404", err)
+		}
 	}
 }
 
