@@ -461,7 +461,7 @@ const app = (() => {
       switch (component) {
         case "npu": case "gpu": return "卡";
         case "disk": return "盘";
-        case "network": return "口";
+        case "network": return "网口";
         default: return "";
       }
     }
