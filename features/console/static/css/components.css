@@ -264,6 +264,12 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 .specs-grid dt { color: var(--text-muted); font-size: var(--fs-12); }
 .specs-grid dd { color: var(--text-primary); font-size: var(--fs-13); margin-bottom: var(--sp-2); word-break: break-all; }
 
+/* Secondary label info under an identity spec's main value. */
+.spec-extra { font-size: 11px; color: var(--text-muted); font-weight: 400; margin-top: 2px; }
+
+/* Per-component specs block under the chart grid. */
+.chart-specs { margin-top: var(--sp-4); }
+
 /* Chart shell ----------------------------------------------------------- */
 
 .chart-shell {

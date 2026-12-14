@@ -235,19 +235,66 @@ const ui = (() => {
     return ul;
   }
 
-  /* Description list for system specs ---------------------------------- */
+  /* System / hardware specs ------------------------------------------------
+     Identity specs carry their display value in a specific LABEL (value is a
+     placeholder 1 or an id), mirroring the single-machine web SPA's SPEC_DEFS;
+     numeric statics use value + unit. */
+
+  const SPEC_DEFS = {
+    device_model: { type: "设备型号", primary: "product_name" },
+    os_info: { type: "OS 信息", primary: "pretty_name" },
+    model_info: { type: "CPU 型号", primary: "model_name" },
+    gpu_info: { type: "GPU", primary: "name" },
+    npu_info: { type: "NPU", primary: "name" },
+    disk_info: { type: "磁盘", primary: "model" },
+    net_info: { type: "网卡", primary: "interface" },
+    module_info: { type: "内存条", primary: "locator" },
+  };
+
+  const SPEC_LABEL_NAMES = {
+    manufacturer: "厂商", product_name: "型号", version: "版本", serial_number: "序列号",
+    name: "名称", driver_version: "驱动", bus_id: "总线", model: "型号", serial: "序列号",
+    interface: "接口", firmware: "固件", mac: "MAC", mtu: "MTU", speed: "速率",
+    driver: "驱动", locator: "插槽", model_name: "型号", pretty_name: "OS",
+    version_id: "版本号", kernel: "内核", npu_id: "NPU ID", device: "设备",
+  };
+
+  const SPEC_METRIC_NAMES = {
+    cpu_num: "逻辑核数", core_num: "物理核数", numa_node_num: "NUMA 节点数", numa_core_num: "NUMA 核数",
+    min_freq: "最低频率", max_freq: "最高频率",
+    l1d_cache_size: "L1d 缓存", l1i_cache_size: "L1i 缓存", l2_cache_size: "L2 缓存", l3_cache_size: "L3 缓存",
+    module_num: "内存条数", module_size: "单条容量", process_count: "进程数",
+  };
+
+  function specValue(m) {
+    const L = m.labels || {};
+    const def = SPEC_DEFS[m.name];
+    if (def) {
+      const main = L[def.primary] || "(未知)";
+      const extras = Object.entries(L)
+        .filter(([k, v]) => k !== def.primary && v && v !== "0")
+        .map(([k, v]) => `${SPEC_LABEL_NAMES[k] || k}: ${k === "speed" ? v + " Mb/s" : v}`)
+        .join(" · ");
+      return { main, extras };
+    }
+    const unit = m.unit ? " " + m.unit : "";
+    return { main: fmt.num(m.value, 1) + unit, extras: "" };
+  }
 
   function specsList(metrics) {
-    const dl = el("dl", "specs-grid");
     if (!metrics || !metrics.length) {
       const wrap = el("div");
       append(wrap, el("div", "empty-state", "暂无系统规格数据"));
       return wrap;
     }
+    const dl = el("dl", "specs-grid");
     for (const m of metrics) {
-      append(dl, el("dt", null, m.name));
-      const value = (m.labels && m.labels.value) ? m.labels.value : String(m.value);
-      append(dl, el("dd", "mono", value));
+      const def = SPEC_DEFS[m.name];
+      const key = def ? def.type : (SPEC_METRIC_NAMES[m.name] || m.name);
+      const value = specValue(m);
+      const dd = el("dd", "mono", value.main);
+      if (value.extras) append(dd, el("div", "spec-extra", value.extras));
+      append(dl, el("dt", null, key), dd);
     }
     return dl;
   }
