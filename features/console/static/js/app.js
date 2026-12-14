@@ -1000,7 +1000,6 @@ const app = (() => {
       const fields = [
         { id: "groupName", label: "分组名称", placeholder: "llm-train", required: true },
         { id: "groupDesc", label: "描述", placeholder: "大模型训练集群", required: false },
-        { id: "groupNodes", label: "成员节点(逗号分隔)", placeholder: "train-01,train-02", required: false },
       ];
       for (const f of fields) {
         const wrap = ui.el("div", "form-field");
@@ -1013,13 +1012,43 @@ const app = (() => {
         ui.append(wrap, input);
         ui.append(form, wrap);
       }
+
+      // Member nodes: chip-based multi-select (click to toggle).
+      const selectedNodes = new Set();
+      const nodesWrap = ui.el("div", "form-field");
+      ui.append(nodesWrap, ui.el("label", "form-label", `成员节点(已选 ${selectedNodes.size} 台)`));
+      const chipsWrap = ui.el("div", "form-field-chips");
+      const nodes = state.config.nodes || [];
+      if (nodes.length === 0) {
+        ui.append(chipsWrap, ui.el("span", "muted", "暂无可用节点,请先在节点管理中添加"));
+      } else {
+        const label = nodesWrap.querySelector(".form-label");
+        for (const node of nodes) {
+          const chip = ui.el("button", "chip-toggle");
+          chip.type = "button";
+          chip.textContent = node.name;
+          chip.addEventListener("click", () => {
+            if (selectedNodes.has(node.name)) {
+              selectedNodes.delete(node.name);
+              chip.classList.remove("active");
+            } else {
+              selectedNodes.add(node.name);
+              chip.classList.add("active");
+            }
+            label.textContent = `成员节点(已选 ${selectedNodes.size} 台)`;
+          });
+          ui.append(chipsWrap, chip);
+        }
+      }
+      ui.append(nodesWrap, chipsWrap);
+      ui.append(form, nodesWrap);
+
       const actions = ui.el("div", "form-actions");
       const submit = ui.el("button", "btn-primary", "确认添加");
       submit.addEventListener("click", async () => {
         const name = document.getElementById("groupName").value.trim();
         const description = document.getElementById("groupDesc").value.trim();
-        const nodesRaw = document.getElementById("groupNodes").value.trim();
-        const nodes = nodesRaw ? nodesRaw.split(",").map((n) => n.trim()).filter(Boolean) : [];
+        const nodes = [...selectedNodes];
         try {
           const resp = await fetch("/api/v1/groups", {
             method: "POST",

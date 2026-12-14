@@ -416,6 +416,24 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .btn-danger:hover { background: var(--crit-soft); }
 
+/* Chip-based multi-select for group member nodes. */
+.form-field-chips { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
+
+.chip-toggle {
+  padding: 5px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  font-family: var(--font-mono);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.chip-toggle:hover { color: var(--text-primary); border-color: var(--border-default); }
+.chip-toggle.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {
