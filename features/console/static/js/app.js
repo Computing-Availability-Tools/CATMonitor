@@ -960,6 +960,16 @@ const app = (() => {
 
   function pageGroupDetail(name) {
     const root = content();
+    const state = { compareMetric: "npu_temperature", compareDuration: "1h", compareSeries: null };
+
+    const COMPARE_METRICS = [
+      { key: "npu_temperature", label: "NPU 温度", component: "npu", metric: "temperature" },
+      { key: "npu_utilization", label: "NPU 利用率", component: "npu", metric: "utilization" },
+      { key: "npu_power_draw", label: "NPU 功耗", component: "npu", metric: "power_draw" },
+      { key: "npu_memory_usage", label: "NPU 显存", component: "npu", metric: "memory_usage" },
+      { key: "cpu_usage", label: "CPU 使用率", component: "cpu", metric: "usage:core=total" },
+      { key: "chassis_power", label: "整机功耗", component: "chassis", metric: "power" },
+    ];
 
     async function refresh() {
       let g;
@@ -987,6 +997,9 @@ const app = (() => {
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
+      // Node comparison section
+      await renderCompare(g);
+
       // Member nodes
       const membersSection = ui.el("div", "section");
       ui.append(membersSection, sectionTitle("成员节点", `${g.member_nodes.length} 台`));
@@ -996,6 +1009,105 @@ const app = (() => {
         ui.append(membersSection, ui.empty("该分组暂无成员节点"));
       }
       root.appendChild(membersSection);
+    }
+
+    async function renderCompare(g) {
+      const section = ui.el("div", "section");
+      ui.append(section, sectionTitle("节点对比", "同一指标跨节点叠加"));
+
+      // Controls: metric selector + duration selector
+      const controls = ui.el("div", "toolbar");
+      const metricSel = document.createElement("select");
+      metricSel.className = "chart-select";
+      for (const m of COMPARE_METRICS) {
+        const opt = document.createElement("option");
+        opt.value = m.key;
+        opt.textContent = m.label;
+        if (m.key === state.compareMetric) opt.selected = true;
+        metricSel.appendChild(opt);
+      }
+      metricSel.addEventListener("change", () => {
+        state.compareMetric = metricSel.value;
+        refresh();
+      });
+      ui.append(controls, metricSel);
+
+      const durSel = document.createElement("select");
+      durSel.className = "chart-select";
+      for (const d of [{ v: "1h", l: "最近 1h" }, { v: "24h", l: "最近 24h" }, { v: "72h", l: "最近 3d" }]) {
+        const opt = document.createElement("option");
+        opt.value = d.v;
+        opt.textContent = d.l;
+        if (d.v === state.compareDuration) opt.selected = true;
+        durSel.appendChild(opt);
+      }
+      durSel.addEventListener("change", () => {
+        state.compareDuration = durSel.value;
+        refresh();
+      });
+      ui.append(controls, durSel);
+      ui.append(section, controls);
+
+      // Fetch comparison data
+      const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
+      if (!metricDef) return;
+      try {
+        const data = await API.getJSON(
+          `/api/v1/groups/${encodeURIComponent(name)}/compare?component=${metricDef.component}&metric=${metricDef.metric}&duration=${state.compareDuration}`);
+        if (data.series && data.series.length > 0) {
+          renderCompareChart(section, data, metricDef);
+        } else {
+          ui.append(section, ui.empty("暂无对比数据(历史记录未开启或无匹配指标)"));
+        }
+      } catch (err) {
+        ui.append(section, ui.empty(`对比数据拉取失败:${err.message}`));
+      }
+
+      // Summary table
+      if (g.member_nodes.length > 0) {
+        const table = ui.dataTable({
+          columns: [
+            { key: "node", label: "节点" },
+            { key: "cards", label: "对比卡数" },
+            { key: "median", label: `${metricDef ? metricDef.label : ""} 中位数`, align: "right" },
+            { key: "score", label: "健康分", align: "right" },
+          ],
+          rows: g.member_nodes.map((n) => ({
+            node: n.name,
+            cards: "—",
+            median: "—",
+            score: n.score != null ? n.score : "—",
+          })),
+        });
+        const tableWrap = ui.el("div", "compare-table");
+        ui.append(tableWrap, table);
+        ui.append(section, tableWrap);
+      }
+
+      root.appendChild(section);
+    }
+
+    function renderCompareChart(section, data, metricDef) {
+      const shell = ui.el("div", "chart-shell");
+      ui.append(section, shell);
+
+      // Convert series to uPlot format
+      const uplotSeries = data.series.map((s) => ({
+        label: s.label,
+        points: s.points.map((p) => [p[0], p[1]]),
+      }));
+
+      // Compute span from data
+      const spanSec = Math.max(...data.series.flatMap((s) => s.points.map((p) => p[0]))) -
+                      Math.min(...data.series.flatMap((s) => s.points.map((p) => p[0])));
+      const spanLabel = spanSec >= 3600 ? `约 ${Math.round(spanSec / 3600)} 小时` : `约 ${Math.round(spanSec / 60)} 分钟`;
+
+      charts.renderChart(shell, {
+        title: `${metricDef.label} — 节点对比`,
+        sub: `${data.series.length} 条序列`,
+        range: spanLabel,
+        series: uplotSeries,
+      });
     }
 
     root.appendChild(ui.skeleton());

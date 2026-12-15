@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
 	"time"
 )
@@ -69,6 +70,7 @@ func (s *Server) Routes() http.Handler {
 	// History (read-only)
 	mux.HandleFunc("GET /api/v1/nodes/{name}/history", s.handleNodeHistory)
 	mux.HandleFunc("GET /api/v1/history/stats", s.handleHistoryStats)
+	mux.HandleFunc("GET /api/v1/groups/{name}/compare", s.handleGroupCompare)
 
 	mux.HandleFunc("GET /-/healthy", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -270,6 +272,138 @@ func (s *Server) handleHistoryStats(w http.ResponseWriter, r *http.Request) {
 		dir = s.history.Dir
 	}
 	writeJSON(w, http.StatusOK, HistoryStats(dir))
+}
+
+// handleGroupCompare returns overlay time series for all member nodes'
+// cards, filtered by the group's card config. Uses history data.
+func (s *Server) handleGroupCompare(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !pathPattern.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid group name"})
+		return
+	}
+	g, ok := s.store.GroupDetail(name)
+	if !ok {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "unknown group"})
+		return
+	}
+	// Find the group config for card filter
+	var groupCfg GroupConfig
+	for _, gc := range s.config.Config().Groups {
+		if gc.Name == name {
+			groupCfg = gc
+			break
+		}
+	}
+
+	component := r.URL.Query().Get("component")
+	metric := r.URL.Query().Get("metric")
+	duration := time.Hour
+	if d := r.URL.Query().Get("duration"); d != "" {
+		if parsed, err := time.ParseDuration(d); err == nil {
+			duration = parsed
+		}
+	}
+	if component == "" || metric == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "component and metric are required"})
+		return
+	}
+
+	dir := ""
+	if s.history != nil {
+		dir = s.history.Dir
+	}
+
+	// Card filter set (empty = all cards)
+	cardFilter := map[string]bool{}
+	for _, c := range groupCfg.Cards {
+		cardFilter[c] = true
+	}
+
+	// Query history for each member node
+	var series []map[string]any
+	for _, member := range g.MemberNodes {
+		q := HistoryQuery{
+			Node:      member.Name,
+			Component: component,
+			Metric:    metric,
+			Duration:  duration,
+		}
+		result := QueryHistory(dir, q)
+		for _, s := range result {
+			// Parse card ID from the metric key (e.g. "temperature:npu_id=2" → "2")
+			cardID := ""
+			if idx := findSub(s.Key, "npu_id="); idx >= 0 {
+				cardID = s.Key[idx+len("npu_id="):]
+			} else if idx := findSub(s.Key, "gpu_id="); idx >= 0 {
+				cardID = s.Key[idx+len("gpu_id="):]
+			}
+			// Apply card filter if configured
+			if len(cardFilter) > 0 && cardID != "" && !cardFilter[cardID] {
+				continue
+			}
+			label := member.Name
+			if cardID != "" {
+				label = member.Name + ":" + cardID
+			}
+			// Convert points to [ts, val] pairs
+			points := make([][]float64, len(s.Points))
+			for i, p := range s.Points {
+				points[i] = []float64{float64(p.Timestamp), p.Value}
+			}
+			series = append(series, map[string]any{
+				"label":  label,
+				"points": points,
+			})
+		}
+	}
+
+	// Build summary (per-node current values)
+	type nodeSummary struct {
+		Node       string  `json:"node"`
+		CardsShown int     `json:"cards_shown"`
+		Median     float64 `json:"median"`
+		Score      int     `json:"score"`
+	}
+	var summary []nodeSummary
+	for _, member := range g.MemberNodes {
+		ns := nodeSummary{Node: member.Name, Score: 0}
+		if member.Score != nil {
+			ns.Score = *member.Score
+		}
+		// Count series for this node and compute median
+		var values []float64
+		for _, s := range series {
+			if len(s["label"].(string)) > len(member.Name) && s["label"].(string)[:len(member.Name)] == member.Name {
+				ns.CardsShown++
+				if pts, ok := s["points"].([][]float64); ok && len(pts) > 0 {
+					values = append(values, pts[len(pts)-1][1])
+				}
+			}
+		}
+		if len(values) > 0 {
+			sort.Slice(values, func(i, j int) bool { return values[i] < values[j] })
+			ns.Median = values[len(values)/2]
+		}
+		summary = append(summary, ns)
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"metric":  metric,
+		"series":  series,
+		"summary": summary,
+	})
+}
+
+// indexOf returns the first occurrence of sub in s, or -1.
+// (Renamed from server.go's original to avoid conflict with store_test.go.)
+func findSub(s, sub string) int {
+	for i := 0; i+len(sub) <= len(s); i++ {
+		if s[i:i+len(sub)] == sub {
+			return i
+		}
+	}
+	return -1
 }
 
 func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {

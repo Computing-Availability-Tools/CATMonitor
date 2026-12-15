@@ -72,7 +72,10 @@ type GroupConfig struct {
 	Description string            `yaml:"description" json:"description,omitempty"`
 	Nodes       []string          `yaml:"nodes" json:"nodes,omitempty"`
 	Selector    map[string]string `yaml:"selector" json:"selector,omitempty"`
-	Alert       GroupAlertConfig  `yaml:"alert" json:"alert"`
+	// Cards optionally limits which NPU/GPU cards participate in the group's
+	// comparison view (e.g. inference only uses cards 0-3). Empty = all cards.
+	Cards []string         `yaml:"cards" json:"cards,omitempty"`
+	Alert GroupAlertConfig `yaml:"alert" json:"alert"`
 }
 
 // GroupAlertConfig sets group-level thresholds (edge-triggered).
