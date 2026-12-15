@@ -31,12 +31,13 @@ type Server struct {
 	poller  *Poller
 	auth    *AuthManager
 	history *HistoryConfig
+	ai      *AIHandler
 	logger  *slog.Logger
 }
 
 // NewServer builds the console server.
-func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, histCfg *HistoryConfig, logger *slog.Logger) *Server {
-	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, history: histCfg, logger: logger}
+func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, histCfg *HistoryConfig, ai *AIHandler, logger *slog.Logger) *Server {
+	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, history: histCfg, ai: ai, logger: logger}
 }
 
 // Routes wires the embedded static UI and the JSON API.
@@ -71,6 +72,10 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/nodes/{name}/history", s.handleNodeHistory)
 	mux.HandleFunc("GET /api/v1/history/stats", s.handleHistoryStats)
 	mux.HandleFunc("GET /api/v1/groups/{name}/compare", s.handleGroupCompare)
+
+	// AI (chat, MCP)
+	mux.HandleFunc("POST /api/v1/ai/chat", s.ai.HandleChat)
+	mux.HandleFunc("POST /mcp", s.ai.HandleMCP)
 
 	mux.HandleFunc("GET /-/healthy", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)

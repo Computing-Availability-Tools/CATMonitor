@@ -177,6 +177,88 @@ const app = (() => {
     userInput.focus();
   }
 
+  /* AI chat: floating dialog, opened from the sidebar. ------------------------ */
+
+  function bindAIChat() {
+    const toggle = document.getElementById("aiChatToggle");
+    if (!toggle) return;
+    toggle.addEventListener("click", (e) => {
+      e.preventDefault();
+      const existing = document.getElementById("aiChatPanel");
+      if (existing) { existing.remove(); return; }
+      renderAIChatPanel();
+    });
+  }
+
+  function renderAIChatPanel() {
+    const panel = ui.el("div", "ai-chat-panel");
+    panel.id = "aiChatPanel";
+
+    // Header
+    const head = ui.el("div", "ai-chat-head");
+    ui.append(head, ui.el("span", "ai-chat-title", "🤖 AI 助手"));
+    const close = ui.el("button", "ai-chat-close", "×");
+    close.addEventListener("click", () => panel.remove());
+    ui.append(head, close);
+    ui.append(panel, head);
+
+    // Messages area
+    const msgArea = ui.el("div", "ai-chat-messages");
+    ui.append(msgArea, ui.el("div", "ai-msg system",
+      "你好!我是机队监控助手,可以问我任何关于节点健康、指标趋势、告警事件的问题。"));
+    ui.append(panel, msgArea);
+
+    // Input area
+    const inputArea = ui.el("div", "ai-chat-input-area");
+    const input = ui.el("input", "ai-chat-input");
+    input.type = "text";
+    input.placeholder = "问我任何关于机队的问题...";
+    const send = ui.el("button", "btn-primary ai-chat-send", "发送");
+    ui.append(inputArea, input, send);
+    ui.append(panel, inputArea);
+
+    document.body.appendChild(panel);
+    input.focus();
+
+    async function sendMessage() {
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = "";
+
+      // Show user message
+      ui.append(msgArea, ui.el("div", "ai-msg user", text));
+      msgArea.scrollTop = msgArea.scrollHeight;
+
+      // Show loading indicator
+      const loading = ui.el("div", "ai-msg assistant ai-loading", "思考中...");
+      ui.append(msgArea, loading);
+      msgArea.scrollTop = msgArea.scrollHeight;
+
+      try {
+        const resp = await fetch("/api/v1/ai/chat", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ message: text }),
+        });
+        const body = await resp.json();
+        loading.remove();
+        if (resp.ok && body.reply) {
+          ui.append(msgArea, ui.el("div", "ai-msg assistant", body.reply));
+        } else {
+          ui.append(msgArea, ui.el("div", "ai-msg assistant ai-error",
+            body.error || `请求失败(${resp.status})`));
+        }
+      } catch (e) {
+        loading.remove();
+        ui.append(msgArea, ui.el("div", "ai-msg assistant ai-error", `网络错误:${e.message}`));
+      }
+      msgArea.scrollTop = msgArea.scrollHeight;
+    }
+
+    send.addEventListener("click", sendMessage);
+    input.addEventListener("keydown", (e) => { if (e.key === "Enter") sendMessage(); });
+  }
+
   /* Routing -------------------------------------------------------------- */
 
   function parseHash() {
@@ -219,6 +301,7 @@ const app = (() => {
   async function start() {
     await checkAuth();
     bindAuthBadge();
+    bindAIChat();
     updateAuthBadge();
     // Read open: the app is always viewable (dashboards, wall displays).
     // Only write APIs (settings page CRUD) require login; the topbar shows

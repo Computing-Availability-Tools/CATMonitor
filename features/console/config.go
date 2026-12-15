@@ -110,6 +110,7 @@ type ConsoleConfig struct {
 	Notify  NotifyConfig  `yaml:"notify"`
 	Auth    AuthConfig    `yaml:"auth"`
 	History HistoryConfig `yaml:"history"`
+	AI      AIConfig      `yaml:"ai"`
 	Nodes   []NodeConfig  `yaml:"nodes"`
 	Groups  []GroupConfig `yaml:"groups"`
 }

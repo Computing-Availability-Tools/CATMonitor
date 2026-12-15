@@ -538,6 +538,102 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 /* Time range bar above the component charts (实时/1h/24h/3d). */
 .range-bar { margin-bottom: var(--sp-3); margin-top: var(--sp-2); }
 
+/* AI chat panel (floating dialog from sidebar). */
+.ai-chat-panel {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  width: 420px;
+  max-width: calc(100vw - 48px);
+  height: 520px;
+  max-height: calc(100vh - 100px);
+  background: var(--bg-card);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-lg);
+  display: flex;
+  flex-direction: column;
+  z-index: 900;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
+}
+
+.ai-chat-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.ai-chat-title { font-size: var(--fs-14); font-weight: 600; }
+.ai-chat-close {
+  background: none; border: none; color: var(--text-muted);
+  font-size: 18px; cursor: pointer; padding: 0 4px;
+}
+.ai-chat-close:hover { color: var(--text-primary); }
+
+.ai-chat-messages {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--sp-3) var(--sp-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.ai-msg {
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.ai-msg.system {
+  align-self: center;
+  background: var(--bg-inset);
+  color: var(--text-muted);
+  font-size: var(--fs-12);
+  text-align: center;
+}
+
+.ai-msg.user {
+  align-self: flex-end;
+  background: var(--accent);
+  color: white;
+}
+
+.ai-msg.assistant {
+  align-self: flex-start;
+  background: var(--bg-inset);
+  color: var(--text-primary);
+  border: 1px solid var(--border-subtle);
+}
+
+.ai-msg.ai-loading { color: var(--text-muted); font-style: italic; }
+.ai-msg.ai-error { color: var(--crit); border-color: rgba(229, 72, 77, 0.3); }
+
+.ai-chat-input-area {
+  display: flex;
+  gap: var(--sp-2);
+  padding: var(--sp-3) var(--sp-4);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.ai-chat-input {
+  flex: 1;
+  background: var(--bg-panel);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius);
+  padding: 8px 12px;
+  font-size: var(--fs-13);
+}
+.ai-chat-input:focus { border-color: var(--accent); outline: none; }
+
+.ai-chat-send { padding: 6px 16px; white-space: nowrap; }
+
 /* System specs button + modal (node detail page). */
 .specs-btn { margin-top: var(--sp-2); }
 
