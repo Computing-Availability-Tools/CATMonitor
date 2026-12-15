@@ -535,6 +535,9 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 /* Node comparison section in group detail page. */
 .compare-table { margin-top: var(--sp-3); }
 
+/* Time range bar above the component charts (实时/1h/24h/3d). */
+.range-bar { margin-bottom: var(--sp-3); margin-top: var(--sp-2); }
+
 /* System specs button + modal (node detail page). */
 .specs-btn { margin-top: var(--sp-2); }
 

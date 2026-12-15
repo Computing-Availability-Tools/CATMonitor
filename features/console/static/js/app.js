@@ -396,7 +396,7 @@ const app = (() => {
     // place). chartCtrls: live chart controllers for the current component.
     // filters: per-chart device filter value (baseKey -> "all" | "c:<card>"
     // | "s:<card>.<chip>") — each chart filters independently.
-    const state = { component: null, compCache: {}, chartCtrls: [], filters: {} };
+    const state = { component: null, compCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime" };
     const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
 
     async function refresh() {
@@ -555,11 +555,31 @@ const app = (() => {
           state.filters = {}; // device ids belong to the previous component
           render(detail); // re-render is cheap and keeps state consistent
         }));
+
+        // Time range selector: 实时(ring buffer) / 1h / 24h / 3d (history files).
+        const rangeBar = ui.el("div", "toolbar range-bar");
+        const RANGE_OPTS = [
+          { v: "realtime", l: "实时" },
+          { v: "1h", l: "最近 1h" },
+          { v: "24h", l: "最近 24h" },
+          { v: "72h", l: "最近 3d" },
+        ];
+        ui.append(rangeBar, ui.filterGroup(
+          RANGE_OPTS,
+          state.timeRange,
+          (v) => { state.timeRange = v; render(detail); },
+        ));
+        ui.append(chartSection, rangeBar);
+
         const chartArea = ui.el("div");
         ui.append(chartArea, ui.skeleton("chart"));
         ui.append(chartSection, chartArea);
         root.appendChild(chartSection);
-        loadComponentChart(chartArea, snap, offline);
+        if (state.timeRange === "realtime") {
+          loadComponentChart(chartArea, snap, offline);
+        } else {
+          loadHistoryChart(chartArea, name, state.component, state.timeRange);
+        }
       }
       // Restore the pre-render scroll position (the browser clamps it
       // naturally if the new content is shorter).
@@ -656,6 +676,124 @@ const app = (() => {
         }
       }
       renderCharts(area, comp, intervalMs);
+    }
+
+    // Load history data (1h/24h/3d) from the history files and render
+    // charts using the same chart pipeline as real-time mode.
+    async function loadHistoryChart(area, nodeName, component, timeRange) {
+      ui.clear(area);
+      ui.append(area, ui.skeleton("chart"));
+      try {
+        const data = await API.getJSON(
+          `/api/v1/nodes/${encodeURIComponent(nodeName)}/history?component=${component}&duration=${timeRange}`);
+        const series = historyAPIToSeries(data, component);
+        if (!series.length) {
+          ui.clear(area);
+          ui.append(area, ui.empty(`该时间范围内暂无${component.toUpperCase()}历史数据`));
+          return;
+        }
+        renderHistoryCharts(area, series, component, timeRange);
+      } catch (err) {
+        ui.clear(area);
+        ui.append(area, ui.empty(`历史数据拉取失败:${err.message}`));
+      }
+    }
+
+    // Convert history API data (flat keys like "temperature:2/0") to the
+    // chart series format ({baseKey, card, chip, points}), matching the
+    // real-time path's tracked series (SERIES_META keys like "npu_temperature").
+    function historyAPIToSeries(data, component) {
+      const series = [];
+      for (const s of data.series || []) {
+        // Parse: "temperature:2/0" → metric="temperature", dev="2/0"
+        //         "usage:total"    → metric="usage", dev="total"
+        //         "load_average"   → metric="load_average", dev=null
+        const colon = s.key.indexOf(":");
+        let metricName = s.key;
+        let dev = null;
+        if (colon >= 0) {
+          metricName = s.key.slice(0, colon);
+          dev = s.key.slice(colon + 1);
+        }
+        // Map to tracked series key: component + "_" + metricName
+        const baseKey = `${component}_${metricName}`;
+        if (!SERIES_META[baseKey]) continue; // not a tracked series, skip
+
+        // Parse device suffix
+        let card = null;
+        let chip = null;
+        if (dev != null) {
+          const slash = dev.indexOf("/");
+          if (slash >= 0) {
+            // NPU card/chip format: "2/0"
+            card = dev.slice(0, slash);
+            chip = dev.slice(slash + 1);
+          } else if (dev === "total") {
+            // Aggregate with "total" label: same as no device
+            card = null;
+          } else if (component === "cpu" && /^\d+$/.test(dev)) {
+            // Per-core CPU entry, not tracked: skip
+            continue;
+          } else {
+            card = dev;
+          }
+        }
+        const points = s.points.map((p) => [p.ts, p.v]);
+        series.push({ key: s.key, baseKey, card, chip, points });
+      }
+      return series;
+    }
+
+    // Render charts from history data (same visual pipeline as real-time,
+    // but points carry real timestamps instead of ring-buffer offsets).
+    function renderHistoryCharts(container, series, component, timeRange) {
+      ui.clear(container);
+      destroyCharts();
+
+      const groups = new Map();
+      for (const s of series) {
+        if (!groups.has(s.baseKey)) groups.set(s.baseKey, []);
+        groups.get(s.baseKey).push(s);
+      }
+      const order = SERIES_ORDER[component] || [];
+      const orderedKeys = [...groups.keys()].sort((a, b) => {
+        const ia = order.indexOf(a);
+        const ib = order.indexOf(b);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.localeCompare(b);
+      });
+
+      const rangeLabel = timeRange === "1h" ? "最近 1 小时" : timeRange === "24h" ? "最近 24 小时" : "最近 3 天";
+      const grid = ui.el("div", "chart-grid");
+      for (const baseKey of orderedKeys) {
+        const entries = groups.get(baseKey);
+        const filterValue = state.filters[baseKey] || "all";
+        const chartSeries = selectChartSeries(entries, filterValue, null, component);
+        if (!chartSeries.length) continue;
+        const meta = seriesMeta(baseKey);
+        const shell = ui.el("div", "chart-shell");
+        ui.append(grid, shell);
+        const pointCount = chartSeries[0].points.length;
+        const ctrl = charts.renderChart(shell, {
+          title: meta.label,
+          sub: `${component} · ${rangeLabel}`,
+          range: `${pointCount} 点 · ${rangeLabel}`,
+          unit: meta.unit,
+          series: chartSeries.map((s) => ({ label: chartSeriesLabel(s, meta, component), points: s.points })),
+          filter: {
+            options: filterOptions(entries, component, null),
+            value: filterValue,
+            onChange: (v) => {
+              state.filters[baseKey] = v;
+              renderHistoryCharts(container, series, component, timeRange);
+            },
+          },
+        });
+        state.chartCtrls.push({ key: baseKey, count: chartSeries.length, ctrl });
+      }
+      ui.append(container, grid);
     }
 
     // Level selection for one metric group by the chart's filter value:
