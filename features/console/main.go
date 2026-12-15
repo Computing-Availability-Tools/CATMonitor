@@ -78,6 +78,13 @@ func main() {
 	defer cancel()
 	go poller.Run(ctx)
 
+	// Full-metrics history recorder (opt-in): fetches all component snapshots
+	// on an interval, appends to daily JSONL files, auto-cleans old files.
+	if cfg.History.Enabled {
+		histRecorder := NewHistoryRecorder(probe, store.reg, cfg.History, logger)
+		go histRecorder.Run(ctx)
+	}
+
 	// Group-level alert checks run on the same cadence as node polling.
 	if len(cfg.Groups) > 0 {
 		go func() {
@@ -100,7 +107,7 @@ func main() {
 		os.Exit(1)
 	}
 	server := &http.Server{
-		Handler:           NewServer(store, probe, cm, poller, auth, logger).Routes(),
+		Handler:           NewServer(store, probe, cm, poller, auth, &cfg.History, logger).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	errorsCh := make(chan error, 1)

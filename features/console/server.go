@@ -24,17 +24,18 @@ const componentProxyTimeout = 5 * time.Second
 // FleetStore only; writes go through ConfigManager which coordinates
 // persistence + hot-reload of Registry/Poller.
 type Server struct {
-	store  *FleetStore
-	probe  Probe
-	config *ConfigManager
-	poller *Poller
-	auth   *AuthManager
-	logger *slog.Logger
+	store   *FleetStore
+	probe   Probe
+	config  *ConfigManager
+	poller  *Poller
+	auth    *AuthManager
+	history *HistoryConfig
+	logger  *slog.Logger
 }
 
 // NewServer builds the console server.
-func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, logger *slog.Logger) *Server {
-	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, logger: logger}
+func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, histCfg *HistoryConfig, logger *slog.Logger) *Server {
+	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, history: histCfg, logger: logger}
 }
 
 // Routes wires the embedded static UI and the JSON API.
@@ -64,6 +65,10 @@ func (s *Server) Routes() http.Handler {
 	s.wrapWrite(mux, "DELETE /api/v1/nodes/{name}", s.handleRemoveNode)
 	s.wrapWrite(mux, "POST /api/v1/groups", s.handleAddGroup)
 	s.wrapWrite(mux, "DELETE /api/v1/groups/{name}", s.handleRemoveGroup)
+
+	// History (read-only)
+	mux.HandleFunc("GET /api/v1/nodes/{name}/history", s.handleNodeHistory)
+	mux.HandleFunc("GET /api/v1/history/stats", s.handleHistoryStats)
 
 	mux.HandleFunc("GET /-/healthy", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -228,7 +233,44 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-// ---- Config management (write APIs) ---------------------------------------
+// ---- History handlers ---------------------------------------------------------
+
+func (s *Server) handleNodeHistory(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !pathPattern.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid node name"})
+		return
+	}
+	q := HistoryQuery{
+		Node:      name,
+		Component: r.URL.Query().Get("component"),
+		Metric:    r.URL.Query().Get("metric"),
+	}
+	if dur := r.URL.Query().Get("duration"); dur != "" {
+		if d, err := time.ParseDuration(dur); err == nil {
+			q.Duration = d
+		}
+	} else {
+		q.Duration = time.Hour // default: last 1h
+	}
+	dir := ""
+	if s.history != nil {
+		dir = s.history.Dir
+	}
+	series := QueryHistory(dir, q)
+	if series == nil {
+		series = []HistorySeries{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"series": series})
+}
+
+func (s *Server) handleHistoryStats(w http.ResponseWriter, r *http.Request) {
+	dir := ""
+	if s.history != nil {
+		dir = s.history.Dir
+	}
+	writeJSON(w, http.StatusOK, HistoryStats(dir))
+}
 
 func (s *Server) handleGetConfig(w http.ResponseWriter, r *http.Request) {
 	cfg := s.config.Config()

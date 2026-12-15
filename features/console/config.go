@@ -89,6 +89,14 @@ type AuthConfig struct {
 	Password string `yaml:"password" json:"-"`
 }
 
+// HistoryConfig controls the full-metrics historical recorder.
+type HistoryConfig struct {
+	Enabled   bool          `yaml:"enabled" json:"enabled"`
+	Interval  time.Duration `yaml:"interval" json:"interval"`
+	Retention time.Duration `yaml:"retention" json:"retention"`
+	Dir       string        `yaml:"dir" json:"dir"`
+}
+
 // ConsoleConfig mirrors configs/console.yaml.
 type ConsoleConfig struct {
 	Listen  string        `yaml:"listen"`
@@ -97,6 +105,7 @@ type ConsoleConfig struct {
 	Alert   AlertConfig   `yaml:"alert"`
 	Notify  NotifyConfig  `yaml:"notify"`
 	Auth    AuthConfig    `yaml:"auth"`
+	History HistoryConfig `yaml:"history"`
 	Nodes   []NodeConfig  `yaml:"nodes"`
 	Groups  []GroupConfig `yaml:"groups"`
 }
