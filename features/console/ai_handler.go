@@ -45,12 +45,12 @@ func (h *AIHandler) HandleChat(w http.ResponseWriter, r *http.Request) {
 
 	// Build fleet context for the LLM.
 	context := h.buildFleetContext()
-	system := "你是服务器机队监控助手。根据提供的机队数据回答用户问题。" +
+	system := "你是服务器监控助手。根据提供的服务器数据回答用户问题。" +
 		"回答要简洁、准确、使用中文。如果数据中没有答案,直接说明。"
 
 	messages := []ChatMessage{
 		{Role: "system", Content: system},
-		{Role: "user", Content: "机队数据:\n" + context + "\n\n用户问题: " + req.Message},
+		{Role: "user", Content: "服务器数据:\n" + context + "\n\n用户问题: " + req.Message},
 	}
 	reply, err := h.llm.Chat(messages)
 	if err != nil {
@@ -67,7 +67,7 @@ func (h *AIHandler) buildFleetContext() string {
 	ov := h.store.Overview()
 
 	// Fleet overview
-	sb.WriteString(fmt.Sprintf("== 机队总览 ==\n节点总数: %d, 在线: %d, 离线: %d\n",
+	sb.WriteString(fmt.Sprintf("== 服务器总览 ==\n节点总数: %d, 在线: %d, 离线: %d\n",
 		ov.Fleet.NodesTotal, ov.Fleet.NodesOnline, ov.Fleet.NodesOffline))
 	if ov.Fleet.AvgScore != nil {
 		sb.WriteString(fmt.Sprintf("平均健康分: %.0f\n", *ov.Fleet.AvgScore))
@@ -162,7 +162,7 @@ type MCPTool struct {
 
 // mcpTools lists the console's queryable surfaces as MCP tools.
 var mcpTools = []MCPTool{
-	{Name: "get_fleet_overview", Description: "获取机队总览:节点数/在线数/平均健康分/等级分布"},
+	{Name: "get_fleet_overview", Description: "获取服务器总览:节点数/在线数/平均健康分/等级分布"},
 	{Name: "get_node_health", Description: "获取指定节点的健康分和部件得分,参数: node(节点名)"},
 	{Name: "get_events", Description: "获取最近的告警事件列表"},
 	{Name: "get_groups", Description: "获取业务分组状态"},

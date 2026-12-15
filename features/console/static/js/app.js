@@ -205,14 +205,14 @@ const app = (() => {
     // Messages area
     const msgArea = ui.el("div", "ai-chat-messages");
     ui.append(msgArea, ui.el("div", "ai-msg system",
-      "你好!我是机队监控助手,可以问我任何关于节点健康、指标趋势、告警事件的问题。"));
+      "你好!我是服务器监控助手,可以问我任何关于节点健康、指标趋势、告警事件的问题。"));
     ui.append(panel, msgArea);
 
     // Input area
     const inputArea = ui.el("div", "ai-chat-input-area");
     const input = ui.el("input", "ai-chat-input");
     input.type = "text";
-    input.placeholder = "问我任何关于机队的问题...";
+    input.placeholder = "问我任何关于服务器的问题...";
     const send = ui.el("button", "btn-primary ai-chat-send", "发送");
     ui.append(inputArea, input, send);
     ui.append(panel, inputArea);
@@ -340,7 +340,7 @@ const app = (() => {
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
       const distSection = ui.el("div", "section");
-      ui.append(distSection, sectionTitle("机队健康分布", `${f.nodes_total} 台节点`));
+      ui.append(distSection, sectionTitle("服务器健康分布", `${f.nodes_total} 台节点`));
       ui.append(distSection, ui.distBar(f.grade_counts));
       root.appendChild(distSection);
 
