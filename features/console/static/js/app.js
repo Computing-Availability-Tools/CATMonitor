@@ -1437,23 +1437,26 @@ const app = (() => {
         }
       }
 
+      let cardRenderToken = 0;
       async function renderNodeCardRows() {
+        const token = ++cardRenderToken;
         ui.clear(cardRowsWrap);
         if (selectedNodes.size === 0) return;
         const hint = ui.el("label", "form-label", "每台节点的卡(留空 = 该节点全部卡)");
         ui.append(cardRowsWrap, hint);
 
         for (const nodeName of selectedNodes) {
+          if (token !== cardRenderToken) return; // stale render, abort
           const row = ui.el("div", "node-card-row");
           ui.append(row, ui.el("span", "node-card-label", nodeName + ":"));
           const chips = ui.el("div", "form-field-chips");
-          // Show a small placeholder while fetching
           ui.append(chips, ui.el("span", "muted", "获取卡信息..."));
           ui.append(row, chips);
           ui.append(cardRowsWrap, row);
 
           // Fetch actual card IDs for this node
           const cards = await fetchNodeCards(nodeName);
+          if (token !== cardRenderToken) return; // stale render, abort
           ui.clear(chips);
           if (!cards || cards.length === 0) {
             ui.append(chips, ui.el("span", "muted", "无 NPU 数据(该节点可能无 NPU 或离线)"));
