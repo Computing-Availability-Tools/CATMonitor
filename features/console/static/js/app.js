@@ -896,10 +896,7 @@ const app = (() => {
           return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
         }
         const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
-        const visible = ifaceStatus
-          ? cardLevel.filter((s) => ifaceStatus[s.card] !== "down")
-          : cardLevel;
-        return visible.length ? visible : entries.filter((s) => s.card == null);
+        return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
       }
       if (filterValue.startsWith("c:")) {
         const card = filterValue.slice(2);
