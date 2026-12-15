@@ -1423,12 +1423,21 @@ const app = (() => {
         if (nodeCardCache[nodeName]) return nodeCardCache[nodeName];
         try {
           const comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/npu`);
+          // Extract unified "npu/chip" identifiers from metric labels.
+          // Single-chip cards produce "2/0"; dual-chip produce "0/0","0/1" etc.
           const ids = new Set();
           for (const m of comp.metrics || []) {
             const nid = (m.labels || {}).npu_id;
-            if (nid != null && nid !== "") ids.add(nid);
+            if (nid == null || nid === "") continue;
+            const cid = (m.labels || {}).chip_id;
+            ids.add(cid != null && cid !== "" ? `${nid}/${cid}` : String(nid));
           }
-          const sorted = [...ids].sort((a, b) => parseInt(a) - parseInt(b));
+          const sorted = [...ids].sort((a, b) => {
+            const [na, ca] = a.split("/").map(Number);
+            const [nb, cb] = b.split("/").map(Number);
+            if (na !== nb) return na - nb;
+            return (ca || 0) - (cb || 0);
+          });
           nodeCardCache[nodeName] = sorted;
           return sorted;
         } catch {
@@ -1464,7 +1473,7 @@ const app = (() => {
             for (const cid of cards) {
               const chip = ui.el("button", "chip-toggle");
               chip.type = "button";
-              chip.textContent = `卡 ${cid}`;
+              chip.textContent = cid; // compact "2/0" format: card/chip
               chip.dataset.nodeName = nodeName;
               chip.dataset.cardId = cid;
               chip.addEventListener("click", () => {

@@ -105,8 +105,10 @@ func (r *HistoryRecorder) recordAll(ctx context.Context) {
 }
 
 // appendSnapshot writes one JSONL line per component-timestamp.
-// Metric keys are flattened as "name" or "name:label_key=label_val" so one
-// line carries the full component batch compactly.
+// Metric keys are flattened as "name" or "name:npu/chip" for NPU/GPU
+// metrics (unified identifier: card_id/chip_id) or "name:label_value" for
+// other per-device metrics. This preserves chip-level distinction and
+// prevents same-card different-chip metrics from overwriting each other.
 func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSnapshot) {
 	if len(snap.Metrics) == 0 {
 		return
@@ -115,11 +117,21 @@ func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSna
 	metrics := make(map[string]float64, len(snap.Metrics))
 	for _, m := range snap.Metrics {
 		key := m.Name
-		// Flatten one distinguishing label into the key for per-device metrics.
-		for _, lk := range []string{"npu_id", "gpu_id", "device", "interface", "fan", "core", "type", "direction", "mount_point", "field"} {
-			if v, ok := m.Labels[lk]; ok && v != "" {
-				key = m.Name + ":" + lk + "=" + v
-				break
+		// NPU/GPU: unified "npu/chip" or "npu" (when chip is absent/empty).
+		if nid, ok := m.Labels["npu_id"]; ok && nid != "" {
+			key = m.Name + ":" + nid
+			if cid, ok2 := m.Labels["chip_id"]; ok2 && cid != "" {
+				key += "/" + cid
+			}
+		} else if gid, ok := m.Labels["gpu_id"]; ok && gid != "" {
+			key = m.Name + ":" + gid
+		} else {
+			// Other per-device metrics: first matching label value.
+			for _, lk := range []string{"device", "interface", "fan", "core", "type", "direction", "mount_point", "field"} {
+				if v, ok := m.Labels[lk]; ok && v != "" {
+					key = m.Name + ":" + v
+					break
+				}
 			}
 		}
 		metrics[key] = m.Value

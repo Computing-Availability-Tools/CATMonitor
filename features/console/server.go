@@ -315,7 +315,7 @@ func (s *Server) handleGroupCompare(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Card filter: per-node card assignment (NodeCards) or all cards.
-	// nodeCards maps node name → set of allowed card IDs.
+	// nodeCards maps node name → set of allowed card identifiers ("2/0" etc).
 	nodeCards := map[string]map[string]bool{}
 	for nodeName, cardIDs := range groupCfg.NodeCards {
 		set := map[string]bool{}
@@ -336,12 +336,11 @@ func (s *Server) handleGroupCompare(w http.ResponseWriter, r *http.Request) {
 		}
 		result := QueryHistory(dir, q)
 		for _, s := range result {
-			// Parse card ID from the metric key (e.g. "temperature:npu_id=2" → "2")
+			// Parse card ID from the metric key: "temperature:2/0" → "2/0",
+			// "temperature:2" → "2", no card → "".
 			cardID := ""
-			if idx := findSub(s.Key, "npu_id="); idx >= 0 {
-				cardID = s.Key[idx+len("npu_id="):]
-			} else if idx := findSub(s.Key, "gpu_id="); idx >= 0 {
-				cardID = s.Key[idx+len("gpu_id="):]
+			if idx := findSub(s.Key, ":"); idx >= 0 {
+				cardID = s.Key[idx+1:]
 			}
 			// Apply per-node card filter if configured
 			if len(nodeCards) > 0 {
