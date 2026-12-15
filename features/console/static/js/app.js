@@ -445,13 +445,11 @@ const app = (() => {
       // skeleton collapses the content height, clamping scrollTop; restore
       // AFTER charts render with the correct height.
       state.pendingScrollRestore = scrollTop;
-      // Record the chart area height: the skeleton that replaces it during
-      // a time-range switch is much shorter, collapsing the page and
-      // clamping scrollTop (the "jump to top" flash). We'll撑 the new
-      // area to the same height until real charts render.
-      if (state.chartAreaEl && state.chartAreaEl.isConnected) {
-        state.prevChartHeight = state.chartAreaEl.offsetHeight;
-      }
+      // Record the TOTAL content height: during a time-range switch the
+      // skeleton is much shorter than the real charts, collapsing the page
+      // and clamping scrollTop (visible "jump to top"). We'll pin the
+      // content root to the previous height until charts render.
+      const prevContentHeight = root.offsetHeight;
 
       // Chart area preservation: detach BEFORE the full-page clear, re-attach
       // after. Canvases survive detach; zero destroy/recreate, zero flash.
@@ -635,6 +633,14 @@ const app = (() => {
         }
         root.appendChild(chartSection);
       }
+      // Pin the content height: if the rebuilt content is shorter (skeleton
+      // replacing real charts during a time-range switch), min-height keeps
+      // the page from collapsing and clamping scrollTop. Self-correcting:
+      // each render updates it to the current height; async renderers
+      // (loadHistoryChart) release it when real charts occupy the space.
+      if (prevContentHeight > 0) {
+        root.style.minHeight = prevContentHeight + "px";
+      }
       // Restore the pre-render scroll position (the browser clamps it
       // naturally if the new content is shorter).
       if (main) main.scrollTop = scrollTop;
@@ -761,9 +767,9 @@ const app = (() => {
         }
         if (state.component !== component) return; // user switched tabs mid-fetch
         renderHistoryCharts(area, series, component, timeRange);
-        // Release the height constraint: real charts now occupy the space.
-        area.style.minHeight = "";
-        state.prevChartHeight = 0;
+        // Release the height pin: real charts now occupy the space.
+        const contentEl = document.getElementById("content");
+        if (contentEl) contentEl.style.minHeight = "";
         // Restore scroll AFTER the charts render (correct content height).
         if (state.pendingScrollRestore != null) {
           const main = document.getElementById("main");
