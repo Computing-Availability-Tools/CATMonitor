@@ -113,6 +113,7 @@ code, .mono { font-family: var(--font-mono); }
 .section-title {
   font-size: var(--fs-16);
   font-weight: 600;
+  margin-top: var(--sp-3);    /* breathing room above each titled block */
   margin-bottom: var(--sp-3);
   display: flex;
   align-items: baseline;
