@@ -611,6 +611,7 @@ const app = (() => {
             loadHistoryChart(chartArea, name, state.component, state.timeRange);
           }
         }
+        root.appendChild(chartSection);
       }
       // Restore the pre-render scroll position (the browser clamps it
       // naturally if the new content is shorter).
