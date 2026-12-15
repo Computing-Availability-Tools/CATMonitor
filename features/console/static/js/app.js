@@ -356,7 +356,7 @@ const app = (() => {
           { key: "status", label: "状态", render: (v) => ui.statusBadge(v) },
           { key: "score", label: "健康分", align: "right" },
           { key: "grade", label: "等级", render: (v) => gradeBadge(v) },
-          { key: "server_type", label: "类型" },
+          { key: "server_type", label: "类型", render: (v) => ui.el("span", "muted", serverTypeLabel(v)) },
           { key: "labels", label: "标签", render: (v) => labelsChips(v) },
           { key: "staleness_ms", label: "新鲜度", align: "right", render: (v) => ui.el("span", "muted", fmt.ago(v)) },
           { key: "web_url", label: "Web", render: (v) => v ? webLink(v) : ui.el("span", "muted", "—") },
@@ -486,7 +486,7 @@ const app = (() => {
         }
       }
       deductions.sort((a, b) => b.penalty - a.penalty);
-      const panel = ui.healthPanel(snap.health.score, snap.health.grade, snap.health.server_type, "60");
+      const panel = ui.healthPanel(snap.health.score, snap.health.grade, serverTypeLabel(snap.health.server_type), "60");
       const dedCard = ui.el("div", "chart-shell");
       const dedHead = ui.el("div", "chart-head");
       ui.append(dedHead,
@@ -1636,6 +1636,16 @@ const app = (() => {
   function gradeBadge(grade) {
     const cls = ui.gradeClass(grade);
     return ui.el("span", `badge ${cls || "off"}`, grade || "无数据");
+  }
+
+  // Friendly server type label for tables and panels.
+  function serverTypeLabel(type) {
+    switch (String(type || "").toLowerCase()) {
+      case "npu": return "NPU 服务器";
+      case "gpu": return "GPU 服务器";
+      case "general": case "compute": case "cpu": return "通算服务器";
+      default: return type ? `${type} 服务器` : "通算服务器";
+    }
   }
 
   // Collector run-status badge; tooltips explain the expected empty state
