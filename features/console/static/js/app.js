@@ -283,6 +283,7 @@ const app = (() => {
     const main = document.getElementById("main");
     if (main) main.scrollTop = 0;
     document.querySelectorAll(".sidebar a").forEach((a) => {
+      if (!a.dataset.route) return; // skip non-route links (e.g. AI chat toggle)
       const target = a.dataset.route.replace(/^\//, "") || "overview";
       a.classList.toggle("active",
         target === route.page ||
