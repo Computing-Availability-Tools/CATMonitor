@@ -459,8 +459,8 @@ const app = (() => {
       // System specs: header action button (right-aligned, opens modal).
       if (snap && snap.system_specs && snap.system_specs.length) {
         ui.append(header, ui.el("span", "spacer"));
-        const specsBtn = ui.el("button", "header-action-btn", "规格");
-        specsBtn.title = "查看系统规格";
+        const specsBtn = ui.el("button", "header-action-btn", "服务器信息");
+        specsBtn.title = "查看服务器信息";
         specsBtn.addEventListener("click", () => {
           renderSpecsModal(snap.system_specs, name);
         });
@@ -1008,7 +1008,7 @@ const app = (() => {
     const overlay = ui.el("div", "login-overlay");
     overlay.id = "specsOverlay";
     const card = ui.el("div", "specs-card");
-    ui.append(card, ui.el("div", "login-title", "系统规格"));
+    ui.append(card, ui.el("div", "login-title", "服务器信息"));
     ui.append(card, ui.el("div", "login-sub", `${nodeName} · daemon 启动时采集`));
     if (specs && specs.length) {
       ui.append(card, ui.specsList(specs));
