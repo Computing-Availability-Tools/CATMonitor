@@ -441,6 +441,10 @@ const app = (() => {
       // browser clamps scrollTop back to 0 otherwise.
       const main = document.getElementById("main");
       const scrollTop = main ? main.scrollTop : 0;
+      // Also save for async renderers (loadHistoryChart's first load): the
+      // skeleton collapses the content height, clamping scrollTop; restore
+      // AFTER charts render with the correct height.
+      state.pendingScrollRestore = scrollTop;
 
       // Chart area preservation: detach BEFORE the full-page clear, re-attach
       // after. Canvases survive detach; zero destroy/recreate, zero flash.
@@ -744,6 +748,13 @@ const app = (() => {
         }
         if (state.component !== component) return; // user switched tabs mid-fetch
         renderHistoryCharts(area, series, component, timeRange);
+        // Restore scroll AFTER the charts render (correct content height).
+        // The skeleton collapsed the page earlier, clamping scrollTop.
+        if (state.pendingScrollRestore != null) {
+          const main = document.getElementById("main");
+          if (main) main.scrollTop = state.pendingScrollRestore;
+          state.pendingScrollRestore = null;
+        }
       } catch (err) {
         ui.clear(area);
         ui.append(area, ui.empty(`历史数据拉取失败:${err.message}`));
