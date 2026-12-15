@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/Computing-Availability-Tools/CATMonitor/features/health"
 	"github.com/Computing-Availability-Tools/CATMonitor/features/snapshot"
 )
 
@@ -165,7 +166,7 @@ func (s *FleetStore) Overview() Overview {
 			score := v.Latest.Health.Score
 			ns.Score = &score
 			ns.Grade = v.Latest.Health.Grade
-			ns.ServerType = v.Latest.Health.ServerType
+			ns.ServerType = refineServerType(v.Latest.Health.ServerType, v.Latest.Health.Components)
 			if v.Status == StatusOnline {
 				sum.GradeCounts[gradeKey(v.Latest.Health.Grade)]++
 			}
@@ -277,6 +278,21 @@ func gradeKey(grade string) string {
 	default:
 		return "warning"
 	}
+}
+
+// refineServerType maps the daemon's coarse "accelerated" classification to
+// "npu"/"gpu" by checking which accelerator component the node actually has.
+func refineServerType(serverType string, components map[string]health.ComponentScore) string {
+	if serverType != "accelerated" || components == nil {
+		return serverType
+	}
+	if _, ok := components["npu"]; ok {
+		return "npu"
+	}
+	if _, ok := components["gpu"]; ok {
+		return "gpu"
+	}
+	return serverType
 }
 
 // ---- Group aggregation -------------------------------------------------------
@@ -397,7 +413,7 @@ func (s *FleetStore) nodeSummaries(views []NodeView, now time.Time) []NodeSummar
 			score := v.Latest.Health.Score
 			ns.Score = &score
 			ns.Grade = v.Latest.Health.Grade
-			ns.ServerType = v.Latest.Health.ServerType
+			ns.ServerType = refineServerType(v.Latest.Health.ServerType, v.Latest.Health.Components)
 		}
 		if !v.LastSuccess.IsZero() {
 			t := v.LastSuccess
