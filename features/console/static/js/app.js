@@ -442,13 +442,13 @@ const app = (() => {
       const main = document.getElementById("main");
       const scrollTop = main ? main.scrollTop : 0;
 
-      // History mode: detach the chart area (and its live controllers)
-      // BEFORE the full-page clear. Canvases survive detach; re-attach
-      // after the rebuild — no destroy/recreate, no flash on 10s ticks.
+      // Chart area preservation: detach BEFORE the full-page clear, re-attach
+      // after. Canvases survive detach; zero destroy/recreate, zero flash.
+      // Works for both real-time (background fetch updates via setData) and
+      // history mode (data is static between explicit range switches).
       let preservedArea = null;
       let preservedCtrls = null;
-      if (state.timeRange !== "realtime" &&
-          state.chartAreaEl && state.chartAreaEl.isConnected &&
+      if (state.chartAreaEl && state.chartAreaEl.isConnected &&
           state.chartAreaFor === `${state.component}:${state.timeRange}`) {
         preservedArea = state.chartAreaEl;
         preservedArea.remove(); // detach from DOM (canvases stay alive)
@@ -592,13 +592,18 @@ const app = (() => {
         ));
         ui.append(chartSection, rangeBar);
 
-        // History mode with a valid preserved area: re-attach it (canvases
-        // alive, zero flash). chartAreaFor was checked before ui.clear.
+        // Preserved chart area: re-attach it (canvases alive, zero flash).
         if (preservedArea) {
           ui.append(chartSection, preservedArea);
           state.chartAreaEl = preservedArea;
           state.chartAreaFor = `${state.component}:${state.timeRange}`;
           state.chartCtrls = preservedCtrls; // restore live controllers
+          if (state.timeRange === "realtime") {
+            // loadComponentChart detects live controllers and skips the
+            // initial recreation; the background fetch updates via setData.
+            loadComponentChart(preservedArea, snap, offline);
+          }
+          // History mode: data is cached and static — nothing to do.
         } else {
           const chartArea = ui.el("div");
           ui.append(chartArea, ui.skeleton("chart"));
@@ -635,15 +640,18 @@ const app = (() => {
         return;
       }
 
-      // 1) Render synchronously from the cached fetch: the 10s page refresh
-      //    then redraws the charts in a single paint instead of flashing a
-      //    skeleton while the background fetch is in flight.
-      const cached = state.compCache[component];
-      if (cached) {
-        renderCharts(area, cached, intervalMs);
-      } else {
-        ui.clear(area);
-        ui.append(area, ui.skeleton("chart"));
+      // 1) Render synchronously from the cached fetch — UNLESS the charts
+      //    were preserved across the 10s re-render (they're already alive
+      //    with the same data; the background fetch below updates them
+      //    via setData, no destroy/recreate, no flash).
+      if (state.chartCtrls.length === 0) {
+        const cached = state.compCache[component];
+        if (cached) {
+          renderCharts(area, cached, intervalMs);
+        } else {
+          ui.clear(area);
+          ui.append(area, ui.skeleton("chart"));
+        }
       }
 
       // 2) Fetch fresh data in the background; when the series set is
