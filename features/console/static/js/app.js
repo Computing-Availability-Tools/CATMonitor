@@ -1470,7 +1470,7 @@ const app = (() => {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               name, description, nodes,
-              node_cards: Object.keys(nodeCards).length > 0 ? node_cards : undefined,
+              node_cards: Object.keys(nodeCards).length > 0 ? nodeCards : undefined,
             }),
           });
           if (resp.ok) {
