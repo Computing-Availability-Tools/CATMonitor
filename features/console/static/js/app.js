@@ -120,6 +120,11 @@ const app = (() => {
   }
 
   function navigate() {
+    // Auth gate: don't render pages when not authenticated.
+    if (authState && authState.enabled && !authState.authenticated) {
+      renderLogin(content());
+      return;
+    }
     const next = parseHash();
     if (next.page === route.page && next.arg === route.arg && !firstLoad) return;
     route = next;
@@ -142,6 +147,8 @@ const app = (() => {
   }
 
   function tick() {
+    // Auth gate: don't refresh pages when not authenticated.
+    if (authState && authState.enabled && !authState.authenticated) return;
     if (clockEl()) clockEl().textContent = fmt.clockNow();
     if (pageCtrl && pageCtrl.refresh) pageCtrl.refresh();
   }
