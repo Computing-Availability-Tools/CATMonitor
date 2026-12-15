@@ -314,10 +314,15 @@ func (s *Server) handleGroupCompare(w http.ResponseWriter, r *http.Request) {
 		dir = s.history.Dir
 	}
 
-	// Card filter set (empty = all cards)
-	cardFilter := map[string]bool{}
-	for _, c := range groupCfg.Cards {
-		cardFilter[c] = true
+	// Card filter: per-node card assignment (NodeCards) or all cards.
+	// nodeCards maps node name → set of allowed card IDs.
+	nodeCards := map[string]map[string]bool{}
+	for nodeName, cardIDs := range groupCfg.NodeCards {
+		set := map[string]bool{}
+		for _, cid := range cardIDs {
+			set[cid] = true
+		}
+		nodeCards[nodeName] = set
 	}
 
 	// Query history for each member node
@@ -338,9 +343,11 @@ func (s *Server) handleGroupCompare(w http.ResponseWriter, r *http.Request) {
 			} else if idx := findSub(s.Key, "gpu_id="); idx >= 0 {
 				cardID = s.Key[idx+len("gpu_id="):]
 			}
-			// Apply card filter if configured
-			if len(cardFilter) > 0 && cardID != "" && !cardFilter[cardID] {
-				continue
+			// Apply per-node card filter if configured
+			if len(nodeCards) > 0 {
+				if allowed, ok := nodeCards[member.Name]; ok && cardID != "" && !allowed[cardID] {
+					continue
+				}
 			}
 			label := member.Name
 			if cardID != "" {

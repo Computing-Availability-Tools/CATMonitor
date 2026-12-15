@@ -434,6 +434,25 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 .chip-toggle:hover { color: var(--text-primary); border-color: var(--border-default); }
 .chip-toggle.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 
+/* Per-node card assignment rows in the add-group form. */
+.node-card-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.node-card-row .node-card-label {
+  font-size: var(--fs-12);
+  color: var(--text-secondary);
+  min-width: 80px;
+  padding-top: 5px;
+  font-family: var(--font-mono);
+  white-space: nowrap;
+}
+
+.node-card-row .form-field-chips { flex: 1; }
+
 /* Auth login page + topbar badge. */
 .login-wrap {
   display: flex;

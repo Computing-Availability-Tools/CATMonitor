@@ -72,10 +72,11 @@ type GroupConfig struct {
 	Description string            `yaml:"description" json:"description,omitempty"`
 	Nodes       []string          `yaml:"nodes" json:"nodes,omitempty"`
 	Selector    map[string]string `yaml:"selector" json:"selector,omitempty"`
-	// Cards optionally limits which NPU/GPU cards participate in the group's
-	// comparison view (e.g. inference only uses cards 0-3). Empty = all cards.
-	Cards []string         `yaml:"cards" json:"cards,omitempty"`
-	Alert GroupAlertConfig `yaml:"alert" json:"alert"`
+	// NodeCards maps node names to the card IDs that belong to this group
+	// (per-node card assignment for heterogeneous deployments where
+	// different nodes contribute different cards to the same job).
+	NodeCards map[string][]string `yaml:"node_cards" json:"node_cards,omitempty"`
+	Alert     GroupAlertConfig    `yaml:"alert" json:"alert"`
 }
 
 // GroupAlertConfig sets group-level thresholds (edge-triggered).

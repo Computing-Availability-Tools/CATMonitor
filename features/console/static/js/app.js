@@ -1381,14 +1381,15 @@ const app = (() => {
 
       // Member nodes: chip-based multi-select (click to toggle).
       const selectedNodes = new Set();
+      const nodeCardSelections = {};  // node name → Set of card IDs
       const nodesWrap = ui.el("div", "form-field");
-      ui.append(nodesWrap, ui.el("label", "form-label", `成员节点(已选 ${selectedNodes.size} 台)`));
+      const nodesLabel = ui.el("label", "form-label", `成员节点(已选 ${selectedNodes.size} 台)`);
+      ui.append(nodesWrap, nodesLabel);
       const chipsWrap = ui.el("div", "form-field-chips");
       const nodes = state.config.nodes || [];
       if (nodes.length === 0) {
         ui.append(chipsWrap, ui.el("span", "muted", "暂无可用节点,请先在节点管理中添加"));
       } else {
-        const label = nodesWrap.querySelector(".form-label");
         for (const node of nodes) {
           const chip = ui.el("button", "chip-toggle");
           chip.type = "button";
@@ -1396,12 +1397,15 @@ const app = (() => {
           chip.addEventListener("click", () => {
             if (selectedNodes.has(node.name)) {
               selectedNodes.delete(node.name);
+              delete nodeCardSelections[node.name];
               chip.classList.remove("active");
             } else {
               selectedNodes.add(node.name);
+              nodeCardSelections[node.name] = new Set();
               chip.classList.add("active");
             }
-            label.textContent = `成员节点(已选 ${selectedNodes.size} 台)`;
+            nodesLabel.textContent = `成员节点(已选 ${selectedNodes.size} 台)`;
+            renderNodeCardRows();
           });
           ui.append(chipsWrap, chip);
         }
@@ -1409,29 +1413,43 @@ const app = (() => {
       ui.append(nodesWrap, chipsWrap);
       ui.append(form, nodesWrap);
 
-      // Card selection: chips for common NPU/GPU card IDs (0-7).
-      const selectedCards = new Set();
-      const cardsWrap = ui.el("div", "form-field");
-      const cardsLabel = ui.el("label", "form-label", "参与对比的卡(留空 = 全部)");
-      ui.append(cardsWrap, cardsLabel);
-      const cardChips = ui.el("div", "form-field-chips");
-      for (let i = 0; i <= 7; i++) {
-        const chip = ui.el("button", "chip-toggle");
-        chip.type = "button";
-        chip.textContent = `卡 ${i}`;
-        chip.addEventListener("click", () => {
-          if (selectedCards.has(String(i))) {
-            selectedCards.delete(String(i));
-            chip.classList.remove("active");
-          } else {
-            selectedCards.add(String(i));
-            chip.classList.add("active");
+      // Per-node card assignment rows (rendered below member chips, updates
+      // as nodes are selected/deselected). Each selected node gets a row
+      // of card chips (卡 0-7).
+      const cardRowsWrap = ui.el("div", "form-field");
+      ui.append(form, cardRowsWrap);
+
+      function renderNodeCardRows() {
+        ui.clear(cardRowsWrap);
+        if (selectedNodes.size === 0) return;
+        const hint = ui.el("label", "form-label", "每台节点的卡(留空 = 该节点全部卡)");
+        ui.append(cardRowsWrap, hint);
+        for (const nodeName of selectedNodes) {
+          const row = ui.el("div", "node-card-row");
+          ui.append(row, ui.el("span", "node-card-label", nodeName + ":"));
+          const chips = ui.el("div", "form-field-chips");
+          for (let i = 0; i <= 7; i++) {
+            const chip = ui.el("button", "chip-toggle");
+            chip.type = "button";
+            chip.textContent = String(i);
+            chip.dataset.nodeName = nodeName;
+            chip.dataset.cardId = String(i);
+            chip.addEventListener("click", () => {
+              const sel = nodeCardSelections[nodeName];
+              if (sel.has(String(i))) {
+                sel.delete(String(i));
+                chip.classList.remove("active");
+              } else {
+                sel.add(String(i));
+                chip.classList.add("active");
+              }
+            });
+            ui.append(chips, chip);
           }
-        });
-        ui.append(cardChips, chip);
+          ui.append(row, chips);
+          ui.append(cardRowsWrap, row);
+        }
       }
-      ui.append(cardsWrap, cardChips);
-      ui.append(form, cardsWrap);
 
       const actions = ui.el("div", "form-actions");
       const submit = ui.el("button", "btn-primary", "确认添加");
@@ -1439,12 +1457,21 @@ const app = (() => {
         const name = document.getElementById("groupName").value.trim();
         const description = document.getElementById("groupDesc").value.trim();
         const nodes = [...selectedNodes];
-        const cards = [...selectedCards];
+        // Build node_cards: only include nodes that have at least one card selected
+        const nodeCards = {};
+        for (const [nodeName, cards] of Object.entries(nodeCardSelections)) {
+          if (cards.size > 0) {
+            nodeCards[nodeName] = [...cards];
+          }
+        }
         try {
           const resp = await fetch("/api/v1/groups", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, description, nodes, cards: cards.length ? cards : undefined }),
+            body: JSON.stringify({
+              name, description, nodes,
+              node_cards: Object.keys(nodeCards).length > 0 ? node_cards : undefined,
+            }),
           });
           if (resp.ok) {
             state.addingGroup = false;
