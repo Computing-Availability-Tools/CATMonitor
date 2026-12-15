@@ -1010,7 +1010,7 @@ const app = (() => {
       { key: "npu_utilization", label: "NPU 利用率", component: "npu", metric: "utilization" },
       { key: "npu_power_draw", label: "NPU 功耗", component: "npu", metric: "power_draw" },
       { key: "npu_memory_usage", label: "NPU 显存", component: "npu", metric: "memory_usage" },
-      { key: "cpu_usage", label: "CPU 使用率", component: "cpu", metric: "usage:core=total" },
+      { key: "cpu_usage", label: "CPU 使用率", component: "cpu", metric: "usage:total" },
       { key: "chassis_power", label: "整机功耗", component: "chassis", metric: "power" },
     ];
 
