@@ -255,14 +255,6 @@ const app = (() => {
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
-      // Business group cards (when groups are configured).
-      if (lastGroups && lastGroups.length > 0) {
-        const groupSection = ui.el("div", "section");
-        ui.append(groupSection, sectionTitle("业务分组", `${lastGroups.length} 个`));
-        ui.append(groupSection, ui.groupGrid(lastGroups));
-        root.appendChild(groupSection);
-      }
-
       const distSection = ui.el("div", "section");
       ui.append(distSection, sectionTitle("机队健康分布", `${f.nodes_total} 台节点`));
       ui.append(distSection, ui.distBar(f.grade_counts));
@@ -312,6 +304,15 @@ const app = (() => {
         ui.append(nodesSection, ui.nodeGrid(sorted));
       }
       root.appendChild(nodesSection);
+
+      // Business group cards: navigation entry, placed last (primary
+      // content — health + nodes — comes first).
+      if (lastGroups && lastGroups.length > 0) {
+        const groupSection = ui.el("div", "section");
+        ui.append(groupSection, sectionTitle("业务分组", `${lastGroups.length} 个`));
+        ui.append(groupSection, ui.groupGrid(lastGroups));
+        root.appendChild(groupSection);
+      }
     }
 
     async function refresh() {
