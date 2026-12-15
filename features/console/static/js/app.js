@@ -1168,7 +1168,11 @@ const app = (() => {
       }
       cardSel.addEventListener("change", () => {
         state.compareCardFilter = cardSel.value || null;
-        // Re-render just the chart section from cache (no refetch)
+        // Remove the old comparison section before re-rendering to avoid
+        // a duplicate (old section left in DOM + new one appended).
+        if (state.compareSectionEl && state.compareSectionEl.isConnected) {
+          state.compareSectionEl.remove();
+        }
         renderCompareSection(g, state.compareCache);
         fetchCompareInBackground(g);
       });
@@ -1199,8 +1203,15 @@ const app = (() => {
         // Update the chart in place if the section element is still in DOM
         if (state.compareSectionEl && state.compareSectionEl.isConnected) {
           if (state.compareChart) {
-            // In-place update via setData (no flash)
-            const uplotSeries = data.series.map((s) => ({
+            // Apply the card filter before comparing counts and updating,
+            // so the setData path stays consistent with the rendered chart.
+            const filtered = state.compareCardFilter
+              ? data.series.filter((s) => {
+                  const colon = s.label.lastIndexOf(":");
+                  return colon >= 0 && s.label.slice(colon + 1) === state.compareCardFilter;
+                })
+              : data.series;
+            const uplotSeries = filtered.map((s) => ({
               label: s.label,
               points: s.points.map((p) => [p[0], p[1]]),
             }));
