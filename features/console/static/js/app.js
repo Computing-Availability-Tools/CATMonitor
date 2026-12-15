@@ -806,7 +806,7 @@ const app = (() => {
       for (const baseKey of orderedKeys) {
         const entries = groups.get(baseKey);
         const filterValue = state.filters[baseKey] || "all";
-        const chartSeries = selectChartSeries(entries, filterValue, ifaceStatus, component);
+        const chartSeries = selectChartSeries(entries, filterValue, ifaceStatus, comp.component);
         if (!chartSeries.length) continue;
         const meta = seriesMeta(baseKey);
         const shell = ui.el("div", "chart-shell");
