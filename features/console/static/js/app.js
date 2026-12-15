@@ -526,7 +526,7 @@ const app = (() => {
       // the component metrics, specs are rarely-checked reference data).
       const specsBtn = ui.el("button", "btn-secondary specs-btn", "系统规格");
       specsBtn.addEventListener("click", () => {
-        renderSpecsModal(snap.system_specs, v.Name);
+        renderSpecsModal(snap.system_specs, name);
       });
       // Place the button at the end of the collector section header row.
       collSection.appendChild(specsBtn);
