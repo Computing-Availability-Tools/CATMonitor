@@ -445,6 +445,13 @@ const app = (() => {
       // skeleton collapses the content height, clamping scrollTop; restore
       // AFTER charts render with the correct height.
       state.pendingScrollRestore = scrollTop;
+      // Record the chart area height: the skeleton that replaces it during
+      // a time-range switch is much shorter, collapsing the page and
+      // clamping scrollTop (the "jump to top" flash). We'll撑 the new
+      // area to the same height until real charts render.
+      if (state.chartAreaEl && state.chartAreaEl.isConnected) {
+        state.prevChartHeight = state.chartAreaEl.offsetHeight;
+      }
 
       // Chart area preservation: detach BEFORE the full-page clear, re-attach
       // after. Canvases survive detach; zero destroy/recreate, zero flash.
@@ -611,6 +618,12 @@ const app = (() => {
         } else {
           const chartArea = ui.el("div");
           ui.append(chartArea, ui.skeleton("chart"));
+          // Keep the page height stable during the transition: the skeleton
+          // is much shorter than the real charts, which would collapse the
+          // content and clamp scrollTop (visible "jump to top").
+          if (state.prevChartHeight > 0) {
+            chartArea.style.minHeight = state.prevChartHeight + "px";
+          }
           ui.append(chartSection, chartArea);
           if (state.timeRange === "realtime") {
             loadComponentChart(chartArea, snap, offline);
@@ -748,8 +761,10 @@ const app = (() => {
         }
         if (state.component !== component) return; // user switched tabs mid-fetch
         renderHistoryCharts(area, series, component, timeRange);
+        // Release the height constraint: real charts now occupy the space.
+        area.style.minHeight = "";
+        state.prevChartHeight = 0;
         // Restore scroll AFTER the charts render (correct content height).
-        // The skeleton collapsed the page earlier, clamping scrollTop.
         if (state.pendingScrollRestore != null) {
           const main = document.getElementById("main");
           if (main) main.scrollTop = state.pendingScrollRestore;
