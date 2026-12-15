@@ -434,6 +434,41 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 .chip-toggle:hover { color: var(--text-primary); border-color: var(--border-default); }
 .chip-toggle.active { color: var(--accent); border-color: var(--accent); background: var(--accent-soft); }
 
+/* Auth login page + topbar badge. */
+.login-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+}
+
+.login-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--sp-8) var(--sp-6);
+  width: 320px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.login-title { font-size: 20px; font-weight: 700; text-align: center; }
+.login-sub { font-size: var(--fs-12); color: var(--text-muted); text-align: center; margin-top: calc(-1 * var(--sp-2)); }
+.login-error { color: var(--crit); font-size: var(--fs-12); min-height: 18px; text-align: center; }
+.login-btn { width: 100%; padding: 10px; font-size: var(--fs-14); }
+
+.topbar-auth {
+  color: var(--text-secondary);
+  font-size: var(--fs-12);
+  cursor: pointer;
+  padding: 4px 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-subtle);
+}
+
+.topbar-auth:hover { color: var(--text-primary); border-color: var(--border-default); }
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {

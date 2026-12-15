@@ -82,6 +82,13 @@ type GroupAlertConfig struct {
 	MinAvgScore    int     `yaml:"min_avg_score" json:"min_avg_score,omitempty"`       // alert when avg health score < this
 }
 
+// AuthConfig sets the admin credentials for session login.
+// Empty password disables auth (all APIs open, backward compatible).
+type AuthConfig struct {
+	Username string `yaml:"username" json:"username"`
+	Password string `yaml:"password" json:"-"`
+}
+
 // ConsoleConfig mirrors configs/console.yaml.
 type ConsoleConfig struct {
 	Listen  string        `yaml:"listen"`
@@ -89,6 +96,7 @@ type ConsoleConfig struct {
 	DataDir string        `yaml:"data_dir"`
 	Alert   AlertConfig   `yaml:"alert"`
 	Notify  NotifyConfig  `yaml:"notify"`
+	Auth    AuthConfig    `yaml:"auth"`
 	Nodes   []NodeConfig  `yaml:"nodes"`
 	Groups  []GroupConfig `yaml:"groups"`
 }

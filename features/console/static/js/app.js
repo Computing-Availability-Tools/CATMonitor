@@ -10,11 +10,102 @@ const app = (() => {
   const content = () => document.getElementById("content");
   const clockEl = () => document.getElementById("clock");
   const refreshEl = () => document.getElementById("refresh-label");
+  // Auth state: null = not checked, {enabled, authenticated, username}
+  let authState = null;
 
   let route = { page: "overview", arg: null };
   let pageCtrl = null; // { refresh: async () => void, destroy?: () => void }
   let tickTimer = null;
   let firstLoad = true;
+
+  /* Auth gate: check session before routing; show login if needed. */
+
+  async function checkAuth() {
+    try {
+      authState = await API.getJSON("/api/v1/auth/status");
+    } catch {
+      authState = { enabled: false, authenticated: true, username: "" };
+    }
+    return authState;
+  }
+
+  function renderLogin(root) {
+    ui.clear(root);
+    const wrap = ui.el("div", "login-wrap");
+    const card = ui.el("div", "login-card");
+    ui.append(card, ui.el("div", "login-title", "CATMonitor Console"));
+    ui.append(card, ui.el("div", "login-sub", "请登录以继续"));
+
+    const userInput = ui.el("input", "form-input");
+    userInput.type = "text";
+    userInput.placeholder = "用户名";
+    userInput.id = "loginUser";
+    ui.append(card, userInput);
+
+    const passInput = ui.el("input", "form-input");
+    passInput.type = "password";
+    passInput.placeholder = "密码";
+    passInput.id = "loginPass";
+    ui.append(card, passInput);
+
+    const err = ui.el("div", "login-error", "");
+    ui.append(card, err);
+
+    const submit = ui.el("button", "btn-primary login-btn", "登录");
+    submit.addEventListener("click", async () => {
+      err.textContent = "";
+      try {
+        const resp = await fetch("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: userInput.value, password: passInput.value }),
+        });
+        if (resp.ok) {
+          authState = await API.getJSON("/api/v1/auth/status");
+          updateAuthBadge();
+          start();
+        } else {
+          const body = await resp.json();
+          err.textContent = body.error || "登录失败";
+        }
+      } catch (e) {
+        err.textContent = `网络错误:${e.message}`;
+      }
+    });
+    passInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submit.click(); });
+    ui.append(card, submit);
+    ui.append(wrap, card);
+    ui.append(root, wrap);
+    userInput.focus();
+  }
+
+  function updateAuthBadge() {
+    const el = document.getElementById("authBadge");
+    if (!el) return;
+    if (!authState || !authState.enabled) {
+      el.textContent = "";
+      el.style.display = "none";
+      return;
+    }
+    el.style.display = "";
+    el.textContent = authState.authenticated
+      ? `${authState.username} | 退出`
+      : "未登录";
+  }
+
+  function bindAuthBadge() {
+    const el = document.getElementById("authBadge");
+    if (!el) return;
+    el.addEventListener("click", async () => {
+      if (!authState || !authState.authenticated) return;
+      try {
+        await fetch("/api/v1/auth/logout", { method: "POST" });
+      } catch {}
+      authState = { enabled: true, authenticated: false, username: authState.username };
+      updateAuthBadge();
+      start();
+    });
+  }
 
   /* Routing -------------------------------------------------------------- */
 
@@ -55,10 +146,19 @@ const app = (() => {
     if (pageCtrl && pageCtrl.refresh) pageCtrl.refresh();
   }
 
-  function start() {
+  async function start() {
+    await checkAuth();
+    bindAuthBadge();
+    updateAuthBadge();
+    if (authState.enabled && !authState.authenticated) {
+      renderLogin(content());
+      return;
+    }
     window.addEventListener("hashchange", navigate);
     navigate();
-    tickTimer = setInterval(tick, REFRESH_MS);
+    if (!tickTimer) {
+      tickTimer = setInterval(tick, REFRESH_MS);
+    }
     if (refreshEl()) refreshEl().textContent = `自动刷新 ${REFRESH_MS / 1000}s`;
   }
 

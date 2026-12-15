@@ -72,6 +72,7 @@ func main() {
 	store := NewFleetStore(cfg, events, emit, logger)
 	probe := NewHTTPSnapshotProbe(cfg.Poll.Timeout)
 	poller := NewPoller(store, store.reg, probe, cfg.Poll, logger)
+	auth := NewAuthManager(cfg.Auth.Username, cfg.Auth.Password, logger)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -99,7 +100,7 @@ func main() {
 		os.Exit(1)
 	}
 	server := &http.Server{
-		Handler:           NewServer(store, probe, cm, poller, logger).Routes(),
+		Handler:           NewServer(store, probe, cm, poller, auth, logger).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	errorsCh := make(chan error, 1)

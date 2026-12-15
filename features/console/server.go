@@ -28,12 +28,13 @@ type Server struct {
 	probe  Probe
 	config *ConfigManager
 	poller *Poller
+	auth   *AuthManager
 	logger *slog.Logger
 }
 
 // NewServer builds the console server.
-func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, logger *slog.Logger) *Server {
-	return &Server{store: store, probe: probe, config: cm, poller: poller, logger: logger}
+func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, logger *slog.Logger) *Server {
+	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, logger: logger}
 }
 
 // Routes wires the embedded static UI and the JSON API.
@@ -54,12 +55,15 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/groups", s.handleGroups)
 	mux.HandleFunc("GET /api/v1/groups/{name}", s.handleGroupDetail)
 
-	// Config management (write APIs)
+	// Config management (write APIs — auth required when enabled)
+	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
+	mux.HandleFunc("POST /api/v1/auth/logout", s.handleLogout)
+	mux.HandleFunc("GET /api/v1/auth/status", s.handleAuthStatus)
 	mux.HandleFunc("GET /api/v1/config", s.handleGetConfig)
-	mux.HandleFunc("POST /api/v1/nodes", s.handleAddNode)
-	mux.HandleFunc("DELETE /api/v1/nodes/{name}", s.handleRemoveNode)
-	mux.HandleFunc("POST /api/v1/groups", s.handleAddGroup)
-	mux.HandleFunc("DELETE /api/v1/groups/{name}", s.handleRemoveGroup)
+	s.wrapWrite(mux, "POST /api/v1/nodes", s.handleAddNode)
+	s.wrapWrite(mux, "DELETE /api/v1/nodes/{name}", s.handleRemoveNode)
+	s.wrapWrite(mux, "POST /api/v1/groups", s.handleAddGroup)
+	s.wrapWrite(mux, "DELETE /api/v1/groups/{name}", s.handleRemoveGroup)
 
 	mux.HandleFunc("GET /-/healthy", func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusOK)
@@ -181,6 +185,47 @@ func (s *Server) handleGroupDetail(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, g)
+}
+
+// wrapWrite registers a write API handler behind auth (when enabled).
+// A nil AuthManager or empty password = auth disabled.
+func (s *Server) wrapWrite(mux *http.ServeMux, pattern string, handler http.HandlerFunc) {
+	if s.auth != nil && s.auth.Enabled() {
+		mux.HandleFunc(pattern, s.auth.RequireAuth(handler))
+	} else {
+		mux.HandleFunc(pattern, handler)
+	}
+}
+
+// ---- Auth handlers -----------------------------------------------------------
+
+func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Username string `json:"username"`
+		Password string `json:"password"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if !s.auth.Login(w, req.Username, req.Password) {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "用户名或密码错误"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok", "username": req.Username})
+}
+
+func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
+	s.auth.Logout(w)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{
+		"enabled":       s.auth.Enabled(),
+		"authenticated": s.auth.Authenticated(r),
+		"username":      s.auth.username,
+	})
 }
 
 // ---- Config management (write APIs) ---------------------------------------
