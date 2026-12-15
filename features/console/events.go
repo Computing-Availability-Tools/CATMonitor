@@ -37,6 +37,9 @@ type Event struct {
 	To     string            `json:"to"`
 	Score  int               `json:"score,omitempty"`
 	Detail []DeductionInfo   `json:"detail,omitempty"`
+	// AISummary is the LLM-generated root-cause analysis, filled
+	// asynchronously after the event fires (may be empty briefly).
+	AISummary string `json:"ai_summary,omitempty"`
 }
 
 // EventLog keeps the recent-event ring and appends every event to a JSONL
@@ -105,6 +108,20 @@ func (l *EventLog) Recent(n int) []Event {
 		out = append(out, l.ring[i])
 	}
 	return out
+}
+
+// UpdateAISummary fills in the AI-generated summary for a matching event in
+// the ring buffer (found by timestamp+node+type). Called asynchronously by
+// the AIHandler after the LLM responds.
+func (l *EventLog) UpdateAISummary(ts time.Time, node, evType, summary string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.ring {
+		if l.ring[i].Time.Equal(ts) && l.ring[i].Node == node && l.ring[i].Type == evType {
+			l.ring[i].AISummary = summary
+			return
+		}
+	}
 }
 
 // Count returns the number of events currently in the ring.

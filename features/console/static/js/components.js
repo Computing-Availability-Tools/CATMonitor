@@ -325,6 +325,14 @@ const ui = (() => {
         append(item, detail);
       }
       append(item, line1);
+
+      // AI root-cause analysis (async, may appear a few seconds after the event).
+      if (ev.ai_summary) {
+        const ai = el("div", "ai-summary");
+        append(ai, el("span", "ai-summary-icon", "🤖"), el("span", "ai-summary-text", ev.ai_summary));
+        append(item, ai);
+      }
+
       append(list, item);
     }
     return list;

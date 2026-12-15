@@ -125,8 +125,8 @@ func (h *AIHandler) buildFleetContext() string {
 
 // ---- ② Event Summarizer (async, attached to events) --------------------------
 
-// SummarizeEvent generates an AI summary for a fired event and appends it
-// to the event's AISummary field. Called asynchronously (goroutine) from
+// SummarizeEvent generates an AI summary for a fired event and updates the
+// event's AISummary field in the ring buffer. Called asynchronously from
 // the event pipeline so it never blocks alert delivery.
 func (h *AIHandler) SummarizeEvent(ev Event, nodeContext string) {
 	if h.llm == nil {
@@ -146,9 +146,8 @@ func (h *AIHandler) SummarizeEvent(ev Event, nodeContext string) {
 			h.logger.Warn("AI event summary failed", "event", ev.Type, "node", ev.Node, "error", err)
 			return
 		}
-		h.logger.Info("AI event summary generated", "event", ev.Type, "node", ev.Node, "summary", summary)
-		// TODO: attach to the event in the ring buffer for UI display.
-		// For now the summary goes to the log; UI integration follows.
+		h.store.events.UpdateAISummary(ev.Time, ev.Node, ev.Type, summary)
+		h.logger.Info("AI event summary generated", "event", ev.Type, "node", ev.Node)
 	}()
 }
 

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -59,22 +60,29 @@ func main() {
 		cfg.Listen = addrOverride
 	}
 
-	// Event pipeline: ring + JSONL audit trail + optional webhook.
+	// Event pipeline: ring + JSONL audit trail + optional webhook + AI summary.
+	// The emit closure references ai/store which are defined below (Go
+	// closures capture by reference), so we declare them first.
 	events := NewEventLog(filepath.Join(cfg.DataDir, "events.jsonl"), eventRingCap, logger)
 	webhook := NewWebhook(cfg.Notify.WebhookURL, 5*time.Second, logger)
+	var ai *AIHandler
+	var store *FleetStore
 	emit := func(ev Event) {
 		events.Append(ev)
 		if webhook != nil {
 			webhook.Notify(ev)
 		}
+		if ai != nil {
+			ai.SummarizeEvent(ev, buildEventContext(store, ev))
+		}
 	}
 
-	store := NewFleetStore(cfg, events, emit, logger)
+	store = NewFleetStore(cfg, events, emit, logger)
 	probe := NewHTTPSnapshotProbe(cfg.Poll.Timeout)
 	poller := NewPoller(store, store.reg, probe, cfg.Poll, logger)
 	auth := NewAuthManager(cfg.Auth.Username, cfg.Auth.Password, logger)
 	llm := NewLLMClient(cfg.AI, logger)
-	ai := NewAIHandler(llm, store, logger)
+	ai = NewAIHandler(llm, store, logger)
 
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
@@ -158,6 +166,30 @@ func listenWithFallback(initialAddr string, logger *slog.Logger) (net.Listener, 
 		port++
 		addr = net.JoinHostPort(host, strconv.Itoa(port))
 	}
+}
+
+// buildEventContext gathers the node's current state for the AI to analyze
+// when an event fires.
+func buildEventContext(store *FleetStore, ev Event) string {
+	if store == nil {
+		return "节点数据不可用"
+	}
+	d, ok := store.NodeDetail(ev.Node)
+	if !ok {
+		return "节点数据不可用"
+	}
+	var sb strings.Builder
+	sb.WriteString(fmt.Sprintf("节点: %s, 状态: %s\n", ev.Node, d.Node.Status))
+	if d.Snapshot != nil {
+		sb.WriteString(fmt.Sprintf("健康分: %d, 等级: %s\n", d.Snapshot.Health.Score, d.Snapshot.Health.Grade))
+		for comp, cs := range d.Snapshot.Health.Components {
+			sb.WriteString(fmt.Sprintf("  %s: %d/%d\n", comp, cs.Score, cs.Max))
+			for _, ded := range cs.Deductions {
+				sb.WriteString(fmt.Sprintf("    扣分: %s -%.1f\n", ded.Rule, ded.Penalty))
+			}
+		}
+	}
+	return sb.String()
 }
 
 // discardLogger is used by tests that need a silent logger.
