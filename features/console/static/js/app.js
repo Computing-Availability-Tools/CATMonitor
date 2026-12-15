@@ -1018,11 +1018,7 @@ const app = (() => {
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
-      // Node comparison: render synchronously from cached data (kills the
-      // 10s refresh flash). Fresh data arrives via fetchCompareInBackground.
-      renderCompareSection(g, state.compareCache);
-
-      // Member nodes
+      // Member nodes (quick overview before the analysis section)
       const membersSection = ui.el("div", "section");
       ui.append(membersSection, sectionTitle("成员节点", `${g.member_nodes.length} 台`));
       if (g.member_nodes.length) {
@@ -1031,6 +1027,11 @@ const app = (() => {
         ui.append(membersSection, ui.empty("该分组暂无成员节点"));
       }
       root.appendChild(membersSection);
+
+      // Node comparison: analysis section, placed after the overview
+      // (KPI → member cards → comparison), same as node detail's
+      // (health → tables → charts).
+      renderCompareSection(g, state.compareCache);
 
       // Restore scroll position
       if (main) main.scrollTop = scrollTop;
