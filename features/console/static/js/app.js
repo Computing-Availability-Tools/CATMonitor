@@ -644,8 +644,8 @@ const app = (() => {
       //    were preserved across the 10s re-render (they're already alive
       //    with the same data; the background fetch below updates them
       //    via setData, no destroy/recreate, no flash).
+      const cached = state.compCache[component];
       if (state.chartCtrls.length === 0) {
-        const cached = state.compCache[component];
         if (cached) {
           renderCharts(area, cached, intervalMs);
         } else {
