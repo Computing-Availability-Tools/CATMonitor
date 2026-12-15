@@ -1413,41 +1413,70 @@ const app = (() => {
       ui.append(nodesWrap, chipsWrap);
       ui.append(form, nodesWrap);
 
-      // Per-node card assignment rows (rendered below member chips, updates
-      // as nodes are selected/deselected). Each selected node gets a row
-      // of card chips (卡 0-7).
+      // Per-node card assignment rows: fetch actual card IDs from each
+      // selected node's NPU component data, not a fixed 0-7 range.
       const cardRowsWrap = ui.el("div", "form-field");
       ui.append(form, cardRowsWrap);
+      const nodeCardCache = {};  // node name → [card IDs] (cached per session)
 
-      function renderNodeCardRows() {
+      async function fetchNodeCards(nodeName) {
+        if (nodeCardCache[nodeName]) return nodeCardCache[nodeName];
+        try {
+          const comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/npu`);
+          const ids = new Set();
+          for (const m of comp.metrics || []) {
+            const nid = (m.labels || {}).npu_id;
+            if (nid != null && nid !== "") ids.add(nid);
+          }
+          const sorted = [...ids].sort((a, b) => parseInt(a) - parseInt(b));
+          nodeCardCache[nodeName] = sorted;
+          return sorted;
+        } catch {
+          nodeCardCache[nodeName] = null; // fetch failed
+          return null;
+        }
+      }
+
+      async function renderNodeCardRows() {
         ui.clear(cardRowsWrap);
         if (selectedNodes.size === 0) return;
         const hint = ui.el("label", "form-label", "每台节点的卡(留空 = 该节点全部卡)");
         ui.append(cardRowsWrap, hint);
+
         for (const nodeName of selectedNodes) {
           const row = ui.el("div", "node-card-row");
           ui.append(row, ui.el("span", "node-card-label", nodeName + ":"));
           const chips = ui.el("div", "form-field-chips");
-          for (let i = 0; i <= 7; i++) {
-            const chip = ui.el("button", "chip-toggle");
-            chip.type = "button";
-            chip.textContent = String(i);
-            chip.dataset.nodeName = nodeName;
-            chip.dataset.cardId = String(i);
-            chip.addEventListener("click", () => {
-              const sel = nodeCardSelections[nodeName];
-              if (sel.has(String(i))) {
-                sel.delete(String(i));
-                chip.classList.remove("active");
-              } else {
-                sel.add(String(i));
-                chip.classList.add("active");
-              }
-            });
-            ui.append(chips, chip);
-          }
+          // Show a small placeholder while fetching
+          ui.append(chips, ui.el("span", "muted", "获取卡信息..."));
           ui.append(row, chips);
           ui.append(cardRowsWrap, row);
+
+          // Fetch actual card IDs for this node
+          const cards = await fetchNodeCards(nodeName);
+          ui.clear(chips);
+          if (!cards || cards.length === 0) {
+            ui.append(chips, ui.el("span", "muted", "无 NPU 数据(该节点可能无 NPU 或离线)"));
+          } else {
+            for (const cid of cards) {
+              const chip = ui.el("button", "chip-toggle");
+              chip.type = "button";
+              chip.textContent = `卡 ${cid}`;
+              chip.dataset.nodeName = nodeName;
+              chip.dataset.cardId = cid;
+              chip.addEventListener("click", () => {
+                const sel = nodeCardSelections[nodeName];
+                if (sel.has(cid)) {
+                  sel.delete(cid);
+                  chip.classList.remove("active");
+                } else {
+                  sel.add(cid);
+                  chip.classList.add("active");
+                }
+              });
+              ui.append(chips, chip);
+            }
+          }
         }
       }
 
