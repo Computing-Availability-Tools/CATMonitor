@@ -1155,6 +1155,10 @@ const app = (() => {
         renderError(err);
         return;
       }
+      // Don't re-render while the user is filling out a form — their input
+      // would be wiped by the full DOM rebuild. The page refreshes on the
+      // next tick after the form is submitted or cancelled.
+      if (state.addingNode || state.addingGroup) return;
       render();
     }
 
