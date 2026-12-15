@@ -559,10 +559,10 @@ const app = (() => {
         // Time range selector: 实时(ring buffer) / 1h / 24h / 3d (history files).
         const rangeBar = ui.el("div", "toolbar range-bar");
         const RANGE_OPTS = [
-          { v: "realtime", l: "实时" },
-          { v: "1h", l: "最近 1h" },
-          { v: "24h", l: "最近 24h" },
-          { v: "72h", l: "最近 3d" },
+          { value: "realtime", label: "实时" },
+          { value: "1h", label: "最近 1h" },
+          { value: "24h", label: "最近 24h" },
+          { value: "72h", label: "最近 3d" },
         ];
         ui.append(rangeBar, ui.filterGroup(
           RANGE_OPTS,
