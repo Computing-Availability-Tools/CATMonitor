@@ -517,6 +517,23 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 /* Node comparison section in group detail page. */
 .compare-table { margin-top: var(--sp-3); }
 
+/* System specs button + modal (node detail page). */
+.specs-btn { margin-top: var(--sp-2); }
+
+.specs-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  padding: var(--sp-6);
+  width: 560px;
+  max-width: 90vw;
+  max-height: 80vh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {

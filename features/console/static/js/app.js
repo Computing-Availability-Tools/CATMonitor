@@ -522,11 +522,14 @@ const app = (() => {
       }));
       root.appendChild(collSection);
 
-      // System specs.
-      const specsSection = ui.el("div", "section");
-      ui.append(specsSection, sectionTitle("系统规格", "daemon 启动时采集"));
-      ui.append(specsSection, ui.specsList(snap.system_specs));
-      root.appendChild(specsSection);
+      // System specs: behind a button + modal (frees vertical space for
+      // the component metrics, specs are rarely-checked reference data).
+      const specsBtn = ui.el("button", "btn-secondary specs-btn", "系统规格");
+      specsBtn.addEventListener("click", () => {
+        renderSpecsModal(snap.system_specs, v.Name);
+      });
+      // Place the button at the end of the collector section header row.
+      collSection.appendChild(specsBtn);
 
       // Component metrics with on-demand charts (one chart per metric).
       const chartSection = ui.el("div", "section");
@@ -992,6 +995,33 @@ const app = (() => {
 
     root.appendChild(ui.skeleton());
     return { refresh };
+  }
+
+  /* System specs modal: opened from the node detail's "系统规格" button. */
+
+  function renderSpecsModal(specs, nodeName) {
+    // Remove any existing overlay
+    const existing = document.getElementById("specsOverlay");
+    if (existing) existing.remove();
+
+    const overlay = ui.el("div", "login-overlay");
+    overlay.id = "specsOverlay";
+    const card = ui.el("div", "specs-card");
+    ui.append(card, ui.el("div", "login-title", "系统规格"));
+    ui.append(card, ui.el("div", "login-sub", `${nodeName} · daemon 启动时采集`));
+    if (specs && specs.length) {
+      ui.append(card, ui.specsList(specs));
+    } else {
+      ui.append(card, ui.el("span", "muted", "暂无规格数据"));
+    }
+    const close = ui.el("button", "btn-secondary", "关闭");
+    close.addEventListener("click", () => overlay.remove());
+    const actions = ui.el("div", "form-actions");
+    ui.append(actions, close);
+    ui.append(card, actions);
+    ui.append(overlay, card);
+    document.body.appendChild(overlay);
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
   }
 
   function pageGroupDetail(name) {
