@@ -149,7 +149,10 @@ func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSna
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	file := filepath.Join(r.cfg.Dir, "metrics-"+time.Now().Format("20060102")+".jsonl")
+	// One file per component per day: a CPU query only reads the CPU file,
+	// not a mixed file containing all components (the mixed file would be
+	// ~600MB/day and the query would timeout parsing it).
+	file := filepath.Join(r.cfg.Dir, "metrics-"+time.Now().Format("20060102")+"-"+snap.Component+".jsonl")
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		r.logger.Warn("history write failed", "file", file, "error", err)
@@ -160,6 +163,8 @@ func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSna
 }
 
 // Cleanup removes history files older than the configured retention.
+// Handles both old-format (metrics-YYYYMMDD.jsonl) and new-format
+// (metrics-YYYYMMDD-component.jsonl) filenames.
 func (r *HistoryRecorder) Cleanup() {
 	entries, err := os.ReadDir(r.cfg.Dir)
 	if err != nil {
@@ -172,10 +177,15 @@ func (r *HistoryRecorder) Cleanup() {
 		if !strings.HasPrefix(name, "metrics-") || !strings.HasSuffix(name, ".jsonl") {
 			continue
 		}
-		// Filename format: metrics-YYYYMMDD.jsonl
-		datePart := strings.TrimSuffix(strings.TrimPrefix(name, "metrics-"), ".jsonl")
+		// Extract the date part (first 8 chars after "metrics-"), ignoring
+		// any component suffix: "20261215-cpu" → "20261215".
+		rest := strings.TrimSuffix(strings.TrimPrefix(name, "metrics-"), ".jsonl")
+		if len(rest) < 8 {
+			continue // malformed
+		}
+		datePart := rest[:8]
 		if len(datePart) != 8 || datePart >= cutoff {
-			continue // still within retention (or malformed name)
+			continue // still within retention
 		}
 		if err := os.Remove(filepath.Join(r.cfg.Dir, name)); err == nil {
 			removed++
@@ -209,7 +219,9 @@ type HistorySeries struct {
 }
 
 // QueryHistory reads history files and returns matching time series.
-// It scans all files within the query duration, filtering by node/component.
+// It scans only the relevant component's files (new format:
+// metrics-YYYYMMDD-component.jsonl) or all files (old mixed format),
+// filtering by node/component/timestamp.
 func QueryHistory(dir string, q HistoryQuery) []HistorySeries {
 	if q.Duration <= 0 {
 		q.Duration = time.Hour
@@ -218,7 +230,6 @@ func QueryHistory(dir string, q HistoryQuery) []HistorySeries {
 	startDate := cutoff.Format("20060102")
 	endDate := time.Now().Format("20060102")
 
-	// Collect all files in range
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return nil
@@ -229,10 +240,25 @@ func QueryHistory(dir string, q HistoryQuery) []HistorySeries {
 		if !strings.HasPrefix(name, "metrics-") || !strings.HasSuffix(name, ".jsonl") {
 			continue
 		}
-		datePart := strings.TrimSuffix(strings.TrimPrefix(name, "metrics-"), ".jsonl")
-		if datePart >= startDate && datePart <= endDate {
-			files = append(files, filepath.Join(dir, name))
+		rest := strings.TrimSuffix(strings.TrimPrefix(name, "metrics-"), ".jsonl")
+		if len(rest) < 8 {
+			continue
 		}
+		datePart := rest[:8]
+		if datePart < startDate || datePart > endDate {
+			continue
+		}
+		// Component-specific file: only read if it matches the query.
+		// Format: "20261215-cpu" → component is "cpu".
+		if len(rest) > 8 {
+			compPart := rest[9:] // after "YYYYMMDD-"
+			if q.Component != "" && compPart != q.Component {
+				continue // different component's file, skip
+			}
+		}
+		// Old mixed-format file (rest is exactly 8 chars = date only): read
+		// it regardless of component, filtering happens per-record below.
+		files = append(files, filepath.Join(dir, name))
 	}
 	if len(files) == 0 {
 		return nil
