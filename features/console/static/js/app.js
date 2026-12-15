@@ -90,21 +90,91 @@ const app = (() => {
     el.style.display = "";
     el.textContent = authState.authenticated
       ? `${authState.username} | 退出`
-      : "未登录";
+      : "登录";
   }
 
   function bindAuthBadge() {
     const el = document.getElementById("authBadge");
     if (!el) return;
     el.addEventListener("click", async () => {
-      if (!authState || !authState.authenticated) return;
-      try {
-        await fetch("/api/v1/auth/logout", { method: "POST" });
-      } catch {}
-      authState = { enabled: true, authenticated: false, username: authState.username };
+      if (authState && authState.authenticated) {
+        // Logout
+        try {
+          await fetch("/api/v1/auth/logout", { method: "POST" });
+        } catch {}
+        authState = { enabled: true, authenticated: false, username: authState.username };
+      } else {
+        // Show login overlay
+        renderLoginOverlay();
+        return;
+      }
       updateAuthBadge();
-      start();
+      // If on settings page, re-render to show login prompt
+      if (route.page === "settings") navigate();
     });
+  }
+
+  // Login overlay: a modal dialog on top of the current page, not a
+  // full-page takeover. Dismisses on success or cancel.
+  function renderLoginOverlay() {
+    // Remove any existing overlay
+    const existing = document.getElementById("loginOverlay");
+    if (existing) existing.remove();
+
+    const overlay = ui.el("div", "login-overlay");
+    overlay.id = "loginOverlay";
+    const card = ui.el("div", "login-card");
+    ui.append(card, ui.el("div", "login-title", "CATMonitor Console"));
+    ui.append(card, ui.el("div", "login-sub", "登录后可管理配置"));
+
+    const userInput = ui.el("input", "form-input");
+    userInput.type = "text";
+    userInput.placeholder = "用户名";
+    ui.append(card, userInput);
+
+    const passInput = ui.el("input", "form-input");
+    passInput.type = "password";
+    passInput.placeholder = "密码";
+    ui.append(card, passInput);
+
+    const err = ui.el("div", "login-error", "");
+    ui.append(card, err);
+
+    const actions = ui.el("div", "form-actions");
+    const submit = ui.el("button", "btn-primary login-btn", "登录");
+    const cancel = ui.el("button", "btn-secondary", "取消");
+    ui.append(actions, submit, cancel);
+    ui.append(card, actions);
+
+    submit.addEventListener("click", async () => {
+      err.textContent = "";
+      try {
+        const resp = await fetch("/api/v1/auth/login", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ username: userInput.value, password: passInput.value }),
+        });
+        if (resp.ok) {
+          overlay.remove();
+          authState = await API.getJSON("/api/v1/auth/status");
+          updateAuthBadge();
+          // Re-render current page if on settings (to show forms)
+          if (route.page === "settings") navigate();
+        } else {
+          const body = await resp.json();
+          err.textContent = body.error || "登录失败";
+        }
+      } catch (e) {
+        err.textContent = `网络错误:${e.message}`;
+      }
+    });
+    passInput.addEventListener("keydown", (e) => { if (e.key === "Enter") submit.click(); });
+    cancel.addEventListener("click", () => overlay.remove());
+    overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
+
+    ui.append(overlay, card);
+    document.body.appendChild(overlay);
+    userInput.focus();
   }
 
   /* Routing -------------------------------------------------------------- */
@@ -120,11 +190,6 @@ const app = (() => {
   }
 
   function navigate() {
-    // Auth gate: don't render pages when not authenticated.
-    if (authState && authState.enabled && !authState.authenticated) {
-      renderLogin(content());
-      return;
-    }
     const next = parseHash();
     if (next.page === route.page && next.arg === route.arg && !firstLoad) return;
     route = next;
@@ -147,8 +212,6 @@ const app = (() => {
   }
 
   function tick() {
-    // Auth gate: don't refresh pages when not authenticated.
-    if (authState && authState.enabled && !authState.authenticated) return;
     if (clockEl()) clockEl().textContent = fmt.clockNow();
     if (pageCtrl && pageCtrl.refresh) pageCtrl.refresh();
   }
@@ -157,10 +220,9 @@ const app = (() => {
     await checkAuth();
     bindAuthBadge();
     updateAuthBadge();
-    if (authState.enabled && !authState.authenticated) {
-      renderLogin(content());
-      return;
-    }
+    // Read open: the app is always viewable (dashboards, wall displays).
+    // Only write APIs (settings page CRUD) require login; the topbar shows
+    // a "登录" button when not authenticated.
     window.addEventListener("hashchange", navigate);
     navigate();
     if (!tickTimer) {
@@ -957,6 +1019,19 @@ const app = (() => {
     function render() {
       ui.clear(root);
       ui.append(root, sectionTitle("设置", "节点与分组管理"));
+
+      // Auth gate on the settings page: reading config is open, but the
+      // management forms require login.
+      if (authState && authState.enabled && !authState.authenticated) {
+        const notice = ui.el("div", "auth-required");
+        ui.append(notice, ui.el("div", null, "管理配置需要登录"));
+        const loginBtn = ui.el("button", "btn-primary", "登录");
+        loginBtn.addEventListener("click", renderLoginOverlay);
+        ui.append(notice, loginBtn);
+        ui.append(root, notice);
+        return;
+      }
+
       const tabItems = [
         { key: "nodes", label: `节点管理 (${(state.config.nodes || []).length})` },
         { key: "groups", label: `分组管理 (${(state.config.groups || []).length})` },

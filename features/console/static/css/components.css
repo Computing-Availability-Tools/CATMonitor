@@ -469,6 +469,32 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .topbar-auth:hover { color: var(--text-primary); border-color: var(--border-default); }
 
+/* Login overlay (modal on top of current page, not a full takeover). */
+.login-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(10, 15, 28, 0.8);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+/* Auth-required notice on the settings page. */
+.auth-required {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  padding: var(--sp-8);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  color: var(--text-secondary);
+  font-size: var(--fs-14);
+}
+
 .chart-legend { display: flex; gap: var(--sp-3); flex-wrap: wrap; padding: var(--sp-2) 0 var(--sp-1); }
 
 .chart-legend .chip {
