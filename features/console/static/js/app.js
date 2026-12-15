@@ -635,7 +635,7 @@ const app = (() => {
         const fresh = historyToSeries(comp, intervalMs);
         const nextByChart = state.chartCtrls.map((entry) => {
           const entries = fresh.filter((s) => s.baseKey === entry.key);
-          const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all", ifaceStatus);
+          const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all", ifaceStatus, component);
           if (chartSeries.length !== entry.count) fits = false;
           const meta = seriesMeta(entry.key);
           return { entry, chartSeries, meta };
@@ -658,8 +658,17 @@ const app = (() => {
     // splits fall back to the aggregate), "c:<card>" the card line, and
     // "s:<card>.<chip>" a single chip line (dual-chip cards). For
     // components with an interface status map, "all" skips down interfaces.
-    function selectChartSeries(entries, filterValue, ifaceStatus) {
+    function selectChartSeries(entries, filterValue, ifaceStatus, component) {
+      const isNpu = component === "npu" || component === "gpu";
       if (!filterValue || filterValue === "all") {
+        if (isNpu) {
+          // NPU "全部": show chip-level entries (one line per chip across
+          // all cards, e.g. "2/0","5/0"); fall back to card-level, then aggregate.
+          const chipLevel = entries.filter((s) => s.chip != null);
+          if (chipLevel.length) return chipLevel;
+          const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
+          return cardLevel.length ? cardLevel : entries.filter((s) => s.card == null);
+        }
         const cardLevel = entries.filter((s) => s.card != null && s.chip == null);
         const visible = ifaceStatus
           ? cardLevel.filter((s) => ifaceStatus[s.card] !== "down")
@@ -680,11 +689,11 @@ const app = (() => {
       return [];
     }
 
-    // Device filter label prefix per component (NPU/GPU cards, disks,
-    // network interfaces, chassis fans); other components show the raw id.
+    // Device filter label prefix per component; NPU/GPU use the unified
+    // compact "card/chip" format (e.g. "2/0"), other components show a
+    // Chinese prefix + raw id.
     function deviceLabelPrefix(component) {
       switch (component) {
-        case "npu": case "gpu": return "卡";
         case "disk": return "盘";
         case "network": return "网口";
         case "chassis": return "风扇";
@@ -692,7 +701,15 @@ const app = (() => {
       }
     }
 
-    function deviceLabel(component, id) {
+    // For NPU/GPU: unified compact "card/chip" identifier (e.g. "2/0").
+    // Card-level entries (chip == null) show just the card number.
+    function npuLabel(card, chip) {
+      if (chip != null) return `${card}/${chip}`;
+      return String(card);
+    }
+
+    function deviceLabel(component, id, chip) {
+      if (component === "npu" || component === "gpu") return npuLabel(id, chip);
       const prefix = deviceLabelPrefix(component);
       return prefix ? `${prefix} ${id}` : id;
     }
@@ -703,16 +720,30 @@ const app = (() => {
     // down interfaces are excluded from the "全部" view but stay selectable.
     function filterOptions(entries, component, ifaceStatus) {
       const options = [{ label: "全部", value: "all" }];
+      const isNpu = component === "npu" || component === "gpu";
       const cards = [...new Set(entries.filter((s) => s.card != null).map((s) => s.card))]
         .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
       for (const card of cards) {
         const chips = [...new Set(entries.filter((s) => s.card === card && s.chip != null).map((s) => s.chip))]
           .sort((a, b) => (parseInt(a, 10) - parseInt(b, 10)) || a.localeCompare(b));
         const down = ifaceStatus && ifaceStatus[card] === "down";
-        options.push({ label: deviceLabel(component, card) + (down ? " (down)" : ""), value: "c:" + card, down });
-        if (chips.length > 1) {
-          for (const chip of chips) {
-            options.push({ label: `${deviceLabel(component, card)} · 芯片 ${chip}`, value: "s:" + card + "." + chip });
+        if (isNpu) {
+          // NPU/GPU: unified "card/chip" options (e.g. "2/0"), one per chip.
+          // Single-chip cards show one "N/0" entry; dual-chip show "N/0","N/1".
+          if (chips.length > 0) {
+            for (const chip of chips) {
+              options.push({ label: npuLabel(card, chip), value: "s:" + card + "." + chip, down });
+            }
+          } else {
+            // No chip data: card-level only
+            options.push({ label: String(card), value: "c:" + card, down });
+          }
+        } else {
+          options.push({ label: deviceLabel(component, card) + (down ? " (down)" : ""), value: "c:" + card, down });
+          if (chips.length > 1) {
+            for (const chip of chips) {
+              options.push({ label: `${deviceLabel(component, card)} · 芯片 ${chip}`, value: "s:" + card + "." + chip });
+            }
           }
         }
       }
@@ -720,6 +751,11 @@ const app = (() => {
     }
 
     function chartSeriesLabel(s, meta, component) {
+      if (component === "npu" || component === "gpu") {
+        if (s.chip != null) return npuLabel(s.card, s.chip);
+        if (s.card != null) return String(s.card);
+        return meta.label;
+      }
       if (s.chip != null) return `芯片 ${s.chip}`;
       if (s.card != null) return deviceLabel(component, s.card);
       return meta.label;
@@ -770,7 +806,7 @@ const app = (() => {
       for (const baseKey of orderedKeys) {
         const entries = groups.get(baseKey);
         const filterValue = state.filters[baseKey] || "all";
-        const chartSeries = selectChartSeries(entries, filterValue, ifaceStatus);
+        const chartSeries = selectChartSeries(entries, filterValue, ifaceStatus, component);
         if (!chartSeries.length) continue;
         const meta = seriesMeta(baseKey);
         const shell = ui.el("div", "chart-shell");
