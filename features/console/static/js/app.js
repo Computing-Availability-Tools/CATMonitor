@@ -1087,24 +1087,6 @@ const app = (() => {
         ui.append(section, ui.skeleton("chart"));
       }
 
-      // Summary table
-      if (g.member_nodes.length > 0) {
-        const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
-        const table = ui.dataTable({
-          columns: [
-            { key: "node", label: "节点" },
-            { key: "score", label: "健康分", align: "right" },
-          ],
-          rows: g.member_nodes.map((n) => ({
-            node: n.name,
-            score: n.score != null ? n.score : "—",
-          })),
-        });
-        const tableWrap = ui.el("div", "compare-table");
-        ui.append(tableWrap, table);
-        ui.append(section, tableWrap);
-      }
-
       state.compareSectionEl = section;
       root.appendChild(section);
     }
