@@ -963,6 +963,7 @@ const app = (() => {
     const state = {
       compareMetric: "npu_temperature",
       compareDuration: "1h",
+      compareCardFilter: null,   // null = all cards, "2"/"5"... = specific card
       compareCache: null,     // last fetched comparison data
       compareChart: null,     // chart controller for in-place update
       compareSectionEl: null, // DOM element for comparison section
@@ -1075,7 +1076,36 @@ const app = (() => {
         refresh();
       });
 
-      ui.append(controls, metricSel, durSel);
+      // Card filter dropdown: "全部" + unique card IDs from comparison data.
+      const cardSel = document.createElement("select");
+      cardSel.className = "chart-select";
+      const allCardsOpt = document.createElement("option");
+      allCardsOpt.value = "";
+      allCardsOpt.textContent = "全部卡";
+      if (!state.compareCardFilter) allCardsOpt.selected = true;
+      cardSel.appendChild(allCardsOpt);
+      if (cachedData && cachedData.series) {
+        const cardIDs = new Set();
+        for (const s of cachedData.series) {
+          const colon = s.label.lastIndexOf(":");
+          if (colon >= 0) cardIDs.add(s.label.slice(colon + 1));
+        }
+        for (const cid of [...cardIDs].sort((a, b) => parseInt(a) - parseInt(b))) {
+          const opt = document.createElement("option");
+          opt.value = cid;
+          opt.textContent = `卡 ${cid}`;
+          if (state.compareCardFilter === cid) opt.selected = true;
+          cardSel.appendChild(opt);
+        }
+      }
+      cardSel.addEventListener("change", () => {
+        state.compareCardFilter = cardSel.value || null;
+        // Re-render just the chart section from cache (no refetch)
+        renderCompareSection(g, state.compareCache);
+        fetchCompareInBackground(g);
+      });
+
+      ui.append(controls, metricSel, durSel, cardSel);
       ui.append(section, controls);
 
       // Render chart from cached data synchronously, or show skeleton
@@ -1123,16 +1153,24 @@ const app = (() => {
       const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
       const shell = ui.el("div", "chart-shell");
       ui.append(section, shell);
-      const uplotSeries = data.series.map((s) => ({
+      // Apply card filter: null/"" = all, "2"/"5"... = that card only
+      const filtered = state.compareCardFilter
+        ? data.series.filter((s) => {
+            const colon = s.label.lastIndexOf(":");
+            return colon >= 0 && s.label.slice(colon + 1) === state.compareCardFilter;
+          })
+        : data.series;
+      const uplotSeries = filtered.map((s) => ({
         label: s.label,
         points: s.points.map((p) => [p[0], p[1]]),
       }));
+      if (!uplotSeries.length) return null;
       const spanSec = Math.max(...uplotSeries.flatMap((s) => s.points.map((p) => p[0]))) -
                       Math.min(...uplotSeries.flatMap((s) => s.points.map((p) => p[0])));
       const spanLabel = spanSec >= 3600 ? `约 ${Math.round(spanSec / 3600)} 小时` : `约 ${Math.round(spanSec / 60)} 分钟`;
       const ctrl = charts.renderChart(shell, {
         title: `${metricDef ? metricDef.label : ""} — 节点对比`,
-        sub: `${uplotSeries.length} 条序列`,
+        sub: `${uplotSeries.length} 条序列${state.compareCardFilter ? ` · 卡 ${state.compareCardFilter}` : ""}`,
         range: spanLabel,
         series: uplotSeries,
       });
@@ -1371,17 +1409,42 @@ const app = (() => {
       ui.append(nodesWrap, chipsWrap);
       ui.append(form, nodesWrap);
 
+      // Card selection: chips for common NPU/GPU card IDs (0-7).
+      const selectedCards = new Set();
+      const cardsWrap = ui.el("div", "form-field");
+      const cardsLabel = ui.el("label", "form-label", "参与对比的卡(留空 = 全部)");
+      ui.append(cardsWrap, cardsLabel);
+      const cardChips = ui.el("div", "form-field-chips");
+      for (let i = 0; i <= 7; i++) {
+        const chip = ui.el("button", "chip-toggle");
+        chip.type = "button";
+        chip.textContent = `卡 ${i}`;
+        chip.addEventListener("click", () => {
+          if (selectedCards.has(String(i))) {
+            selectedCards.delete(String(i));
+            chip.classList.remove("active");
+          } else {
+            selectedCards.add(String(i));
+            chip.classList.add("active");
+          }
+        });
+        ui.append(cardChips, chip);
+      }
+      ui.append(cardsWrap, cardChips);
+      ui.append(form, cardsWrap);
+
       const actions = ui.el("div", "form-actions");
       const submit = ui.el("button", "btn-primary", "确认添加");
       submit.addEventListener("click", async () => {
         const name = document.getElementById("groupName").value.trim();
         const description = document.getElementById("groupDesc").value.trim();
         const nodes = [...selectedNodes];
+        const cards = [...selectedCards];
         try {
           const resp = await fetch("/api/v1/groups", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, description, nodes }),
+            body: JSON.stringify({ name, description, nodes, cards: cards.length ? cards : undefined }),
           });
           if (resp.ok) {
             state.addingGroup = false;
