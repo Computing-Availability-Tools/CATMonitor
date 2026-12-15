@@ -596,8 +596,8 @@ const app = (() => {
           state.timeRange,
           (v) => {
             state.timeRange = v;
-            // Invalidate the preserved area (different time range = different data)
-            if (state.chartAreaEl) { destroyCharts(); state.chartAreaEl = null; state.chartAreaFor = null; }
+            // Don't destroy here — render() records the chart area height
+            // (for the skeleton min-height) before handling the mismatch.
             render(detail);
           },
         ));
