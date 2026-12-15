@@ -396,7 +396,7 @@ const app = (() => {
     // place). chartCtrls: live chart controllers for the current component.
     // filters: per-chart device filter value (baseKey -> "all" | "c:<card>"
     // | "s:<card>.<chip>") — each chart filters independently.
-    const state = { component: null, compCache: {}, historyCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime" };
+    const state = { component: null, compCache: {}, historyCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime", chartAreaEl: null, chartAreaFor: null };
     const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
 
     async function refresh() {
@@ -441,8 +441,24 @@ const app = (() => {
       // browser clamps scrollTop back to 0 otherwise.
       const main = document.getElementById("main");
       const scrollTop = main ? main.scrollTop : 0;
+
+      // History mode: detach the chart area (and its live controllers)
+      // BEFORE the full-page clear. Canvases survive detach; re-attach
+      // after the rebuild — no destroy/recreate, no flash on 10s ticks.
+      let preservedArea = null;
+      let preservedCtrls = null;
+      if (state.timeRange !== "realtime" &&
+          state.chartAreaEl && state.chartAreaEl.isConnected &&
+          state.chartAreaFor === `${state.component}:${state.timeRange}`) {
+        preservedArea = state.chartAreaEl;
+        preservedArea.remove(); // detach from DOM (canvases stay alive)
+        preservedCtrls = state.chartCtrls;
+        state.chartCtrls = []; // empty the list so destroyCharts() is a no-op
+        state.chartAreaEl = null;
+      }
+
       ui.clear(root);
-      destroyCharts();
+      if (!preservedArea) destroyCharts();
 
       const header = ui.el("div", "detail-header");
       ui.append(header, ui.el("h2", null, name), ui.statusBadge(detail.node.status));
@@ -567,18 +583,33 @@ const app = (() => {
         ui.append(rangeBar, ui.filterGroup(
           RANGE_OPTS,
           state.timeRange,
-          (v) => { state.timeRange = v; render(detail); },
+          (v) => {
+            state.timeRange = v;
+            // Invalidate the preserved area (different time range = different data)
+            if (state.chartAreaEl) { destroyCharts(); state.chartAreaEl = null; state.chartAreaFor = null; }
+            render(detail);
+          },
         ));
         ui.append(chartSection, rangeBar);
 
-        const chartArea = ui.el("div");
-        ui.append(chartArea, ui.skeleton("chart"));
-        ui.append(chartSection, chartArea);
-        root.appendChild(chartSection);
-        if (state.timeRange === "realtime") {
-          loadComponentChart(chartArea, snap, offline);
+        // History mode with a valid preserved area: re-attach it (canvases
+        // alive, zero flash). chartAreaFor was checked before ui.clear.
+        if (preservedArea) {
+          ui.append(chartSection, preservedArea);
+          state.chartAreaEl = preservedArea;
+          state.chartAreaFor = `${state.component}:${state.timeRange}`;
+          state.chartCtrls = preservedCtrls; // restore live controllers
         } else {
-          loadHistoryChart(chartArea, name, state.component, state.timeRange);
+          const chartArea = ui.el("div");
+          ui.append(chartArea, ui.skeleton("chart"));
+          ui.append(chartSection, chartArea);
+          if (state.timeRange === "realtime") {
+            loadComponentChart(chartArea, snap, offline);
+          } else {
+            state.chartAreaEl = chartArea;
+            state.chartAreaFor = `${state.component}:${state.timeRange}`;
+            loadHistoryChart(chartArea, name, state.component, state.timeRange);
+          }
         }
       }
       // Restore the pre-render scroll position (the browser clamps it
