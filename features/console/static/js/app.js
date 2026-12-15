@@ -960,7 +960,13 @@ const app = (() => {
 
   function pageGroupDetail(name) {
     const root = content();
-    const state = { compareMetric: "npu_temperature", compareDuration: "1h", compareSeries: null };
+    const state = {
+      compareMetric: "npu_temperature",
+      compareDuration: "1h",
+      compareCache: null,     // last fetched comparison data
+      compareChart: null,     // chart controller for in-place update
+      compareSectionEl: null, // DOM element for comparison section
+    };
 
     const COMPARE_METRICS = [
       { key: "npu_temperature", label: "NPU 温度", component: "npu", metric: "temperature" },
@@ -980,6 +986,21 @@ const app = (() => {
         ui.append(root, ui.empty(err.status === 404 ? `未知分组:${name}` : `拉取失败:${err.message}`));
         return;
       }
+      render(g);
+      // Background-fetch comparison data, then update chart in place
+      fetchCompareInBackground(g);
+    }
+
+    function render(g) {
+      // Preserve scroll position across the full re-render.
+      const main = document.getElementById("main");
+      const scrollTop = main ? main.scrollTop : 0;
+
+      if (state.compareChart) {
+        state.compareChart.destroy();
+        state.compareChart = null;
+      }
+
       ui.clear(root);
 
       // Header
@@ -997,8 +1018,9 @@ const app = (() => {
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
-      // Node comparison section
-      await renderCompare(g);
+      // Node comparison: render synchronously from cached data (kills the
+      // 10s refresh flash). Fresh data arrives via fetchCompareInBackground.
+      renderCompareSection(g, state.compareCache);
 
       // Member nodes
       const membersSection = ui.el("div", "section");
@@ -1009,13 +1031,16 @@ const app = (() => {
         ui.append(membersSection, ui.empty("该分组暂无成员节点"));
       }
       root.appendChild(membersSection);
+
+      // Restore scroll position
+      if (main) main.scrollTop = scrollTop;
     }
 
-    async function renderCompare(g) {
+    function renderCompareSection(g, cachedData) {
       const section = ui.el("div", "section");
       ui.append(section, sectionTitle("节点对比", "同一指标跨节点叠加"));
 
-      // Controls: metric selector + duration selector
+      // Controls
       const controls = ui.el("div", "toolbar");
       const metricSel = document.createElement("select");
       metricSel.className = "chart-select";
@@ -1028,9 +1053,10 @@ const app = (() => {
       }
       metricSel.addEventListener("change", () => {
         state.compareMetric = metricSel.value;
+        state.compareCache = null; // invalidate: different metric
+        state.compareChart = null;
         refresh();
       });
-      ui.append(controls, metricSel);
 
       const durSel = document.createElement("select");
       durSel.className = "chart-select";
@@ -1043,39 +1069,33 @@ const app = (() => {
       }
       durSel.addEventListener("change", () => {
         state.compareDuration = durSel.value;
+        state.compareCache = null; // invalidate: different duration
+        state.compareChart = null;
         refresh();
       });
-      ui.append(controls, durSel);
+
+      ui.append(controls, metricSel, durSel);
       ui.append(section, controls);
 
-      // Fetch comparison data
-      const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
-      if (!metricDef) return;
-      try {
-        const data = await API.getJSON(
-          `/api/v1/groups/${encodeURIComponent(name)}/compare?component=${metricDef.component}&metric=${metricDef.metric}&duration=${state.compareDuration}`);
-        if (data.series && data.series.length > 0) {
-          renderCompareChart(section, data, metricDef);
-        } else {
-          ui.append(section, ui.empty("暂无对比数据(历史记录未开启或无匹配指标)"));
-        }
-      } catch (err) {
-        ui.append(section, ui.empty(`对比数据拉取失败:${err.message}`));
+      // Render chart from cached data synchronously, or show skeleton
+      if (cachedData && cachedData.series && cachedData.series.length > 0) {
+        state.compareChart = renderCompareChart(section, cachedData);
+      } else if (cachedData) {
+        ui.append(section, ui.empty("暂无对比数据"));
+      } else {
+        ui.append(section, ui.skeleton("chart"));
       }
 
       // Summary table
       if (g.member_nodes.length > 0) {
+        const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
         const table = ui.dataTable({
           columns: [
             { key: "node", label: "节点" },
-            { key: "cards", label: "对比卡数" },
-            { key: "median", label: `${metricDef ? metricDef.label : ""} 中位数`, align: "right" },
             { key: "score", label: "健康分", align: "right" },
           ],
           rows: g.member_nodes.map((n) => ({
             node: n.name,
-            cards: "—",
-            median: "—",
             score: n.score != null ? n.score : "—",
           })),
         });
@@ -1084,30 +1104,57 @@ const app = (() => {
         ui.append(section, tableWrap);
       }
 
+      state.compareSectionEl = section;
       root.appendChild(section);
     }
 
-    function renderCompareChart(section, data, metricDef) {
+    async function fetchCompareInBackground(g) {
+      const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
+      if (!metricDef) return;
+      try {
+        const data = await API.getJSON(
+          `/api/v1/groups/${encodeURIComponent(name)}/compare?component=${metricDef.component}&metric=${metricDef.metric}&duration=${state.compareDuration}`);
+        state.compareCache = data;
+        // Update the chart in place if the section element is still in DOM
+        if (state.compareSectionEl && state.compareSectionEl.isConnected) {
+          if (state.compareChart) {
+            // In-place update via setData (no flash)
+            const uplotSeries = data.series.map((s) => ({
+              label: s.label,
+              points: s.points.map((p) => [p[0], p[1]]),
+            }));
+            if (uplotSeries.length === state.compareChart._seriesCount) {
+              state.compareChart.setData(uplotSeries);
+              return;
+            }
+          }
+          // Series count changed → full re-render of the section
+          render(g);
+        }
+      } catch (err) {
+        // silent: keep cached data, try again on next tick
+      }
+    }
+
+    function renderCompareChart(section, data) {
+      const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
       const shell = ui.el("div", "chart-shell");
       ui.append(section, shell);
-
-      // Convert series to uPlot format
       const uplotSeries = data.series.map((s) => ({
         label: s.label,
         points: s.points.map((p) => [p[0], p[1]]),
       }));
-
-      // Compute span from data
-      const spanSec = Math.max(...data.series.flatMap((s) => s.points.map((p) => p[0]))) -
-                      Math.min(...data.series.flatMap((s) => s.points.map((p) => p[0])));
+      const spanSec = Math.max(...uplotSeries.flatMap((s) => s.points.map((p) => p[0]))) -
+                      Math.min(...uplotSeries.flatMap((s) => s.points.map((p) => p[0])));
       const spanLabel = spanSec >= 3600 ? `约 ${Math.round(spanSec / 3600)} 小时` : `约 ${Math.round(spanSec / 60)} 分钟`;
-
-      charts.renderChart(shell, {
-        title: `${metricDef.label} — 节点对比`,
-        sub: `${data.series.length} 条序列`,
+      const ctrl = charts.renderChart(shell, {
+        title: `${metricDef ? metricDef.label : ""} — 节点对比`,
+        sub: `${uplotSeries.length} 条序列`,
         range: spanLabel,
         series: uplotSeries,
       });
+      ctrl._seriesCount = uplotSeries.length;
+      return ctrl;
     }
 
     root.appendChild(ui.skeleton());
