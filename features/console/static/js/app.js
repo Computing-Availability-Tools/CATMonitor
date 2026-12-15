@@ -456,6 +456,16 @@ const app = (() => {
         ui.append(header, web);
       }
       ui.append(header, ui.el("span", "muted", `数据新鲜度 ${fmt.ago(detail.node.staleness_ms)}`));
+      // System specs: header action button (right-aligned, opens modal).
+      if (snap && snap.system_specs && snap.system_specs.length) {
+        ui.append(header, ui.el("span", "spacer"));
+        const specsBtn = ui.el("button", "header-action-btn", "规格");
+        specsBtn.title = "查看系统规格";
+        specsBtn.addEventListener("click", () => {
+          renderSpecsModal(snap.system_specs, name);
+        });
+        ui.append(header, specsBtn);
+      }
       root.appendChild(header);
 
       if (offline) {
@@ -521,15 +531,6 @@ const app = (() => {
         rows: snap.collectors,
       }));
       root.appendChild(collSection);
-
-      // System specs: behind a button + modal (frees vertical space for
-      // the component metrics, specs are rarely-checked reference data).
-      const specsBtn = ui.el("button", "btn-secondary specs-btn", "系统规格");
-      specsBtn.addEventListener("click", () => {
-        renderSpecsModal(snap.system_specs, name);
-      });
-      // Place the button at the end of the collector section header row.
-      collSection.appendChild(specsBtn);
 
       // Component metrics with on-demand charts (one chart per metric).
       const chartSection = ui.el("div", "section");

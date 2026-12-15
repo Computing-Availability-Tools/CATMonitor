@@ -219,6 +219,24 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .detail-header h2 { font-size: var(--fs-16); font-weight: 600; }
 
+/* Header action button (e.g. "规格" specs toggle), pushed right via spacer. */
+.header-action-btn {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius);
+  padding: 3px 12px;
+  font-size: var(--fs-12);
+  cursor: pointer;
+  transition: color 0.15s, border-color 0.15s;
+}
+
+.header-action-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-default);
+  background: var(--bg-card);
+}
+
 .detail-grid {
   display: grid;
   grid-template-columns: 280px 1fr;
