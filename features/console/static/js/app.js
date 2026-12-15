@@ -396,7 +396,7 @@ const app = (() => {
     // place). chartCtrls: live chart controllers for the current component.
     // filters: per-chart device filter value (baseKey -> "all" | "c:<card>"
     // | "s:<card>.<chip>") — each chart filters independently.
-    const state = { component: null, compCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime" };
+    const state = { component: null, compCache: {}, historyCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime" };
     const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
 
     async function refresh() {
@@ -679,19 +679,30 @@ const app = (() => {
     }
 
     // Load history data (1h/24h/3d) from the history files and render
-    // charts using the same chart pipeline as real-time mode.
+    // charts. Results are cached per component+timeRange: the 10s page
+    // refresh re-renders from cache synchronously (no skeleton flash, no
+    // re-fetch). Fresh data loads on component/timeRange switch.
     async function loadHistoryChart(area, nodeName, component, timeRange) {
+      const cacheKey = `${component}:${timeRange}`;
+      const cached = state.historyCache[cacheKey];
+      if (cached) {
+        // Synchronous render from cache — kills the 10s refresh flash.
+        renderHistoryCharts(area, cached, component, timeRange);
+        return;
+      }
       ui.clear(area);
       ui.append(area, ui.skeleton("chart"));
       try {
         const data = await API.getJSON(
           `/api/v1/nodes/${encodeURIComponent(nodeName)}/history?component=${component}&duration=${timeRange}`);
         const series = historyAPIToSeries(data, component);
+        state.historyCache[cacheKey] = series;
         if (!series.length) {
           ui.clear(area);
           ui.append(area, ui.empty(`该时间范围内暂无${component.toUpperCase()}历史数据`));
           return;
         }
+        if (state.component !== component) return; // user switched tabs mid-fetch
         renderHistoryCharts(area, series, component, timeRange);
       } catch (err) {
         ui.clear(area);
