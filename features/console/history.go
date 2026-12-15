@@ -149,10 +149,11 @@ func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSna
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	// One file per component per day: a CPU query only reads the CPU file,
-	// not a mixed file containing all components (the mixed file would be
-	// ~600MB/day and the query would timeout parsing it).
-	file := filepath.Join(r.cfg.Dir, "metrics-"+time.Now().Format("20060102")+"-"+snap.Component+".jsonl")
+	// One directory per node, one file per component per day: a query for
+	// node X's CPU only reads that node's CPU file, never other nodes' data.
+	nodeDir := filepath.Join(r.cfg.Dir, nodeName)
+	os.MkdirAll(nodeDir, 0o755)
+	file := filepath.Join(nodeDir, "metrics-"+time.Now().Format("20060102")+"-"+snap.Component+".jsonl")
 	f, err := os.OpenFile(file, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
 	if err != nil {
 		r.logger.Warn("history write failed", "file", file, "error", err)
@@ -163,37 +164,51 @@ func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSna
 }
 
 // Cleanup removes history files older than the configured retention.
-// Handles both old-format (metrics-YYYYMMDD.jsonl) and new-format
-// (metrics-YYYYMMDD-component.jsonl) filenames.
+// Walks each node directory (dir/<node>/metrics-YYYYMMDD-component.jsonl).
 func (r *HistoryRecorder) Cleanup() {
-	entries, err := os.ReadDir(r.cfg.Dir)
+	cutoff := time.Now().Add(-r.cfg.Retention).Format("20060102")
+	var removed int
+
+	// Iterate node directories
+	nodeEntries, err := os.ReadDir(r.cfg.Dir)
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-r.cfg.Retention).Format("20060102")
+	for _, nodeEntry := range nodeEntries {
+		if !nodeEntry.IsDir() {
+			continue // old-format flat files handled below
+		}
+		nodeDir := filepath.Join(r.cfg.Dir, nodeEntry.Name())
+		entries, err := os.ReadDir(nodeDir)
+		if err != nil {
+			continue
+		}
+		removed += r.cleanupDir(nodeDir, entries, cutoff)
+	}
+	if removed > 0 {
+		r.logger.Info("history cleanup", "removed_files", removed)
+	}
+}
+
+func (r *HistoryRecorder) cleanupDir(dir string, entries []os.DirEntry, cutoff string) int {
 	var removed int
 	for _, e := range entries {
 		name := e.Name()
 		if !strings.HasPrefix(name, "metrics-") || !strings.HasSuffix(name, ".jsonl") {
 			continue
 		}
-		// Extract the date part (first 8 chars after "metrics-"), ignoring
-		// any component suffix: "20261215-cpu" → "20261215".
 		rest := strings.TrimSuffix(strings.TrimPrefix(name, "metrics-"), ".jsonl")
 		if len(rest) < 8 {
-			continue // malformed
+			continue
 		}
-		datePart := rest[:8]
-		if len(datePart) != 8 || datePart >= cutoff {
-			continue // still within retention
+		if rest[:8] >= cutoff {
+			continue
 		}
-		if err := os.Remove(filepath.Join(r.cfg.Dir, name)); err == nil {
+		if os.Remove(filepath.Join(dir, name)) == nil {
 			removed++
 		}
 	}
-	if removed > 0 {
-		r.logger.Info("history cleanup", "removed_files", removed)
-	}
+	return removed
 }
 
 // ---- History query API (read-side) -------------------------------------------
@@ -218,22 +233,9 @@ type HistorySeries struct {
 	Points []HistoryPoint `json:"points"`
 }
 
-// QueryHistory reads history files and returns matching time series.
-// It scans only the relevant component's files (new format:
-// metrics-YYYYMMDD-component.jsonl) or all files (old mixed format),
-// filtering by node/component/timestamp.
-func QueryHistory(dir string, q HistoryQuery) []HistorySeries {
-	if q.Duration <= 0 {
-		q.Duration = time.Hour
-	}
-	cutoff := time.Now().Add(-q.Duration)
-	startDate := cutoff.Format("20060102")
-	endDate := time.Now().Format("20060102")
-
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
+// filterHistoryFiles returns matching file paths from a directory listing,
+// filtered by date range and component.
+func filterHistoryFiles(dir string, entries []os.DirEntry, startDate, endDate, component string) []string {
 	var files []string
 	for _, e := range entries {
 		name := e.Name()
@@ -244,22 +246,56 @@ func QueryHistory(dir string, q HistoryQuery) []HistorySeries {
 		if len(rest) < 8 {
 			continue
 		}
-		datePart := rest[:8]
-		if datePart < startDate || datePart > endDate {
+		if rest[:8] < startDate || rest[:8] > endDate {
 			continue
 		}
-		// Component-specific file: only read if it matches the query.
-		// Format: "20261215-cpu" → component is "cpu".
+		// Component-specific file: only include if it matches the query.
 		if len(rest) > 8 {
 			compPart := rest[9:] // after "YYYYMMDD-"
-			if q.Component != "" && compPart != q.Component {
-				continue // different component's file, skip
+			if component != "" && compPart != component {
+				continue
 			}
 		}
-		// Old mixed-format file (rest is exactly 8 chars = date only): read
-		// it regardless of component, filtering happens per-record below.
 		files = append(files, filepath.Join(dir, name))
 	}
+	return files
+}
+
+// QueryHistory reads history files and returns matching time series.
+// New format: dir/<node>/metrics-YYYYMMDD-component.jsonl — a node query
+// reads only that node's directory. Old flat formats are still scanned
+// for backward compatibility.
+func QueryHistory(dir string, q HistoryQuery) []HistorySeries {
+	if q.Duration <= 0 {
+		q.Duration = time.Hour
+	}
+	cutoff := time.Now().Add(-q.Duration)
+	startDate := cutoff.Format("20060102")
+	endDate := time.Now().Format("20060102")
+
+	var files []string
+
+	// New format: per-node directories. If the query specifies a node,
+	// read only that node's directory.
+	if q.Node != "" {
+		nodeDir := filepath.Join(dir, q.Node)
+		if entries, err := os.ReadDir(nodeDir); err == nil {
+			files = append(files, filterHistoryFiles(nodeDir, entries, startDate, endDate, q.Component)...)
+		}
+	}
+
+	// Old flat format: scan the root directory for files that don't belong
+	// to a node subdirectory (backward compatibility).
+	if rootEntries, err := os.ReadDir(dir); err == nil {
+		var flatEntries []os.DirEntry
+		for _, e := range rootEntries {
+			if !e.IsDir() {
+				flatEntries = append(flatEntries, e)
+			}
+		}
+		files = append(files, filterHistoryFiles(dir, flatEntries, startDate, endDate, q.Component)...)
+	}
+
 	if len(files) == 0 {
 		return nil
 	}
