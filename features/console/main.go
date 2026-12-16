@@ -32,6 +32,21 @@ func parseOptions(args []string) (configPath string, addrOverride string, err er
 	return configPath, addrOverride, nil
 }
 
+// persistedConfigPath returns the config.json location: <data_dir>/config.json,
+// where data_dir comes from the seed yaml (via the normal LoadConfig path, so
+// defaults apply). The seed is the boot-time constant for locating the
+// persisted config — the web editor only mutates nodes/groups and can never
+// relocate it — which avoids the circular dependency of needing config.json
+// to find config.json. An unreadable/invalid seed falls back to the built-in
+// default data dir; the ConfigManager reports the seed error afterwards.
+func persistedConfigPath(yamlPath string) string {
+	cfg, err := LoadConfig(yamlPath)
+	if err != nil {
+		return filepath.Join(defaultDataDir, "config.json")
+	}
+	return filepath.Join(cfg.DataDir, "config.json")
+}
+
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 	configPath, addrOverride, err := parseOptions(os.Args[1:])
@@ -46,10 +61,7 @@ func main() {
 	resolved := FindConfigPath(configPath)
 
 	// ConfigManager: config.json (persisted web changes) wins over console.yaml.
-	jsonPath := filepath.Join(filepath.Dir(resolved), "config.json")
-	if dataDir := ""; dataDir == "" {
-		jsonPath = filepath.Join("/var/lib/catmonitor-console", "config.json")
-	}
+	jsonPath := persistedConfigPath(resolved)
 	cm, err := NewConfigManager(resolved, jsonPath, logger)
 	if err != nil {
 		logger.Error("failed to load config", "yaml", resolved, "json", jsonPath, "error", err)
