@@ -11,6 +11,7 @@
 | Generic Monitoring / CPU Stress | [Generic 节点指南](README-generic.md) |
 | NVIDIA Monitoring / CPU Stress | [GPU 节点指南](README-gpu.md) |
 | Ascend Monitoring / CPU / NPU / Full、受限单设备 | [NPU 节点指南](README-npu.md) |
+| 多机机队汇总监控（Console） | [机队控制台部署](#机队控制台console)，本页下方 |
 | Stress CLI/Web、参数、报告与故障排查 | [Stress 用户指南](../features/stress/STRESS_USER_GUIDE.md) |
 | GPT3/Llama2、参考生成、SDC 与显存策略 | [模型 SDC 指南](NPU_MODEL_SDC_GUIDE.md) |
 | 源码构建、镜像源/代理、离线输入和发布 | [开发者指南](DEVELOPER_GUIDE.md) |
@@ -29,7 +30,8 @@
 | NPU Stress | Ascend Control + NPU workload | 4 |
 | Ascend Full | Ascend Control + CPU + NPU workload | 5 |
 
-Control 同时包含 daemon/CLI、Web 和 DFeE；无需再找“专用 daemon 镜像”。
+Control 同时包含 daemon/CLI、Web 和 DFeE，并自带机队控制台二进制
+`catmonitor-console`（第四种角色，管理机部署，见下节）；无需再找“专用 daemon 镜像”。
 CPU-only 不需下载 NPU 镜像。Web 与 DFeE 不挂 Docker socket；启用 Stress 后仅
 daemon 通过 Docker Executor 调用 workload。运行链路为：
 
@@ -179,6 +181,41 @@ Compose 使用 host network，服务实际监听端口就是节点端口；`--pu
 地址，不创建 NAT/SSH 转发，也不开放防火墙。网络可达时直接访问节点 IP，无需隧道。
 受限端口范围可显式 `export CATMONITOR_WEB_ADDR=:5001`，但自动递增仍可能超出防火墙
 范围；固定外部地址须预留端口或使用反向代理。
+
+## 机队控制台（Console）
+
+Console 是同一 Control 镜像的**第四种角色**：不在节点上跑，而是部署在任意一台
+可访问全部节点 `:19320` 的管理机上，汇总多节点的机队级监控（KPI 总览、分组告警、
+15s 历史、Web 配置、AI 查询/MCP）。节点侧零改动——节点镜像的 exporter 已提供
+只读 `/snapshot` 路由（`snapshot.enabled: true` 即激活，随仓配置默认开启）；NAT
+分端口部署时为每台节点配置 `exporter.addr` 即可。
+
+```bash
+# 1) 管理机上准备 console 配置（节点表/分组/登录密码，起步模板见仓库
+#    configs/console.yaml；敏感信息只放在该文件，不进镜像）
+export CATMONITOR_CONSOLE_CONFIG=/etc/catmonitor/console.yaml
+
+# 2) 沿用节点同款镜像（CATMONITOR_IMAGE 指向与节点相同的 Control 镜像）
+docker compose -f docker/docker-compose.console.yml up -d
+
+# 3) 核验：控制台 :19324、只读健康端点
+curl -fsS http://127.0.0.1:19324/-/healthy
+```
+
+配置的持久化语义：bind 挂载的 `console.yaml` 只是**种子**；首次在 Web 上修改
+节点/分组后，完整生效配置固化到数据卷内 `<data>/config.json`，此后启动以其为准，
+改 yaml 不再生效（如需回到种子，删除卷内 config.json）。告警事件 `events.jsonl`、
+15s 历史指标（3 天保留）与 `config.json` 同在 `console-data` 卷，容器重建不丢。
+默认监听 `:19324`（占用时自动 +1）；手工部署等价入口：
+
+```bash
+docker run -d --name catmonitor-console --network host --restart unless-stopped \
+  --entrypoint /usr/local/bin/catmonitor-console \
+  -v "$CATMONITOR_CONSOLE_CONFIG":/etc/catmonitor/console.yaml:ro \
+  -v catmonitor-console-data:/var/lib/catmonitor-console \
+  "${CATMONITOR_IMAGE:-catmonitor-generic}" \
+  -config /etc/catmonitor/console.yaml
+```
 
 ## 部署后核验
 

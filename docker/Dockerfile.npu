@@ -31,7 +31,9 @@ RUN if [ -n "${DEBIAN_MIRROR}" ]; then \
 COPY docker/.build/catmonitor /usr/local/bin/catmonitor
 COPY docker/.build/dfee /usr/local/bin/dfee
 COPY docker/.build/web /usr/local/bin/web
+COPY docker/.build/catmonitor-console /usr/local/bin/catmonitor-console
 COPY docker/catmonitor.yaml /etc/catmonitor/catmonitor.yaml
+COPY configs/console.yaml /etc/catmonitor/console.yaml
 COPY configs/metrics.yaml /etc/catmonitor/metrics.yaml
 COPY features/web/metrics.yaml /features/web/metrics.yaml
 COPY features/dfee/metrics.yaml /features/dfee/metrics.yaml
@@ -40,6 +42,7 @@ COPY features/dfee/grafana-dashboard.json /features/dfee/grafana-dashboard.json
 COPY features/dfee/USAGE.md /features/dfee/USAGE.md
 
 RUN install -d -m 0755 /opt/catmonitor/stress && \
-    install -d -m 0750 /var/lib/catmonitor/stress
+    install -d -m 0750 /var/lib/catmonitor/stress && \
+    install -d -m 0755 /var/lib/catmonitor-console
 
 ENTRYPOINT ["/usr/local/bin/catmonitor", "daemon", "--config", "/etc/catmonitor/catmonitor.yaml"]

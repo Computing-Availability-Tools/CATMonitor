@@ -1,0 +1,34 @@
+# Fleet console deployment (management host).
+#
+# The console is the fourth role of the same image family as the nodes:
+# daemon / web / dfee run on each node, catmonitor-console runs ONCE on any
+# host that can reach every node's daemon exporter (:19320 /snapshot routes
+# are already served by the stock node images — nodes need no changes).
+#
+# Usage:
+#   export CATMONITOR_CONSOLE_CONFIG=/abs/path/console.yaml   # node table, groups, admin password
+#   docker compose -f docker/docker-compose.console.yml up -d
+#
+# Persistence:
+#   - console.yaml bind-mounted read-only is only the SEED. After the first
+#     web-based config change, the full effective config persists to
+#     <data>/config.json inside the console-data volume and wins on boot.
+#   - events.jsonl + 15s history JSONL (3-day retention) live in the same volume.
+services:
+  console:
+    image: ${CATMONITOR_IMAGE:-catmonitor-generic}
+    network_mode: host
+    entrypoint: /usr/local/bin/catmonitor-console
+    command: -config /etc/catmonitor/console.yaml
+    volumes:
+      - type: bind
+        source: ${CATMONITOR_CONSOLE_CONFIG:?set CATMONITOR_CONSOLE_CONFIG to the absolute console YAML path}
+        target: /etc/catmonitor/console.yaml
+        read_only: true
+        bind:
+          create_host_path: false
+      - console-data:/var/lib/catmonitor-console
+    restart: unless-stopped
+
+volumes:
+  console-data:
