@@ -36,8 +36,8 @@ func TestLoadEmptyKeepsDefaults(t *testing.T) {
 	if cfg.Collectors["disk"].Interval != 5*time.Second {
 		t.Errorf("disk interval = %v, want 5s", cfg.Collectors["disk"].Interval)
 	}
-	if cfg.Storage.MaxFileAge != 168*time.Hour {
-		t.Errorf("MaxFileAge = %v, want 168h", cfg.Storage.MaxFileAge)
+	if cfg.Storage.MaxFileAge.Duration() != 72*time.Hour {
+		t.Errorf("MaxFileAge = %v, want 3 days (72h)", cfg.Storage.MaxFileAge.Duration())
 	}
 	if !cfg.Health.Enabled || cfg.Health.WeightScheme != "auto" {
 		t.Errorf("Health = %+v, want enabled/auto", cfg.Health)

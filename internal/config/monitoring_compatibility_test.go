@@ -16,7 +16,7 @@ collectors:
   memory: { enabled: true, interval: 3s }
 storage:
   data_dir: /var/lib/catmonitor/data
-  max_file_age: 168h
+  max_file_age: 7d
   rotation: daily
 health:
   enabled: true
@@ -59,7 +59,7 @@ collectors:
   memory: { enabled: true, interval: 3s }
 storage:
   data_dir: /var/lib/catmonitor/data
-  max_file_age: 168h
+  max_file_age: 7d
   rotation: daily
 health:
   enabled: true

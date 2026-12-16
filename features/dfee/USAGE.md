@@ -46,7 +46,7 @@ collectors:
 
 storage:
   data_dir: /var/lib/catmonitor/data
-  max_file_age: 168h
+  max_file_age: 3d
   rotation: daily
 
 collection:

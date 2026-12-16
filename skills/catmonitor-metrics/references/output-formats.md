@@ -108,7 +108,7 @@ node_exporter / dsmi 对齐命名，适合已有 Prometheus 生态的接入：
 
 ## 5. JSONL 历史存储（daemon 持续采集落盘）
 
-路径：`/var/lib/catmonitor/data/<component>_<YYYY-MM-DD>.jsonl`（配置 `storage.data_dir`），每天一文件，行格式同 CLI collect 输出，保留 `max_file_age`（默认 168h）。
+路径：`/var/lib/catmonitor/data/<component>_<YYYY-MM-DD>.jsonl`（配置 `storage.data_dir`），每天一文件，行格式同 CLI collect 输出，保留 `max_file_age`（仅支持天单位如 `3d`，默认 3 天）。
 
 适合：回看过去数小时/数天的原始序列（注意文件按天轮转，跨天要读多个文件）。
 

@@ -219,7 +219,7 @@ collectors:               # 每个采集器可独立配置 enabled + interval
 
 storage:
   data_dir: /var/lib/catmonitor/data
-  max_file_age: 168h
+  max_file_age: 3d
   rotation: daily
 
 health:

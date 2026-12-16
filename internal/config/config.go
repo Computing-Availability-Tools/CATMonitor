@@ -3,6 +3,8 @@ package config
 import (
 	"fmt"
 	"os"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Computing-Availability-Tools/CATMonitor/features/stress"
@@ -33,9 +35,50 @@ type CollectorCfg struct {
 }
 type StorageConfig struct {
 	DataDir    string        `yaml:"data_dir"`
-	MaxFileAge time.Duration `yaml:"max_file_age"`
+	MaxFileAge RetentionDays `yaml:"max_file_age"`
 	Rotation   string        `yaml:"rotation"`
 }
+
+// RetentionDays is a storage retention length in whole days. The YAML value
+// must use the day unit only ("3d"); "0d" keeps files forever. Sub-day
+// precision is rejected on purpose: the retention cleanup ages a file from
+// the date embedded in its name and only runs on calendar-day rollover (or
+// at daemon start), so anything finer than a day would silently round up
+// anyway.
+type RetentionDays int
+
+// Duration converts the retention to a time.Duration (0 = keep forever).
+func (d RetentionDays) Duration() time.Duration {
+	return time.Duration(d) * 24 * time.Hour
+}
+
+// UnmarshalYAML enforces the day-suffixed form ("3d"): the value must be a scalar whose
+// digits are suffixed with a single "d". Legacy hour-style values such as
+// "168h" are rejected with a migration hint.
+func (d *RetentionDays) UnmarshalYAML(node *yaml.Node) error {
+	n, ok := parseDays(node.Value)
+	if !ok {
+		return fmt.Errorf("max_file_age %q 仅支持天单位, 格式如 \"3d\" (\"0d\" 永久保留; 旧的时长写法如 \"168h\" 需改为 \"7d\")", node.Value)
+	}
+	*d = RetentionDays(n)
+	return nil
+}
+
+func parseDays(s string) (int, bool) {
+	if !strings.HasSuffix(s, "d") {
+		return 0, false
+	}
+	num := strings.TrimSuffix(s, "d")
+	if num == "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(num)
+	if err != nil || n < 0 {
+		return 0, false
+	}
+	return n, true
+}
+
 type HealthConfig struct {
 	Enabled      bool   `yaml:"enabled"`
 	WeightScheme string `yaml:"weight_scheme"`
@@ -128,7 +171,7 @@ func Default() *Config {
 			"npu":     {Enabled: true, Interval: 3 * time.Second},
 			"network": {Enabled: true, Interval: 3 * time.Second},
 		},
-		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 168 * time.Hour, Rotation: "daily"},
+		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3, Rotation: "daily"},
 		Health:  HealthConfig{Enabled: true, WeightScheme: "auto"},
 		Stress: stress.Config{
 			Enabled: false, WebEnabled: false,
