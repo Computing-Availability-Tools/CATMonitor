@@ -1,6 +1,6 @@
-components:
+﻿components:
   - component: npu
-    interval: 1s
+    interval: 2s
     metrics:
       - name: aicpu_freq
         priority: Medium
@@ -103,7 +103,7 @@ components:
       - name: pcie_rx_bandwidth
         priority: Medium
   - component: gpu
-    interval: 1s
+    interval: 2s
     metrics:
       - name: power_draw
         priority: Medium
@@ -116,7 +116,7 @@ components:
       - name: clock_frequency
         priority: Medium
   - component: cpu
-    interval: 1s
+    interval: 2s
     metrics:
       - name: user_time
         priority: Medium
@@ -159,14 +159,14 @@ components:
       - name: iops
         priority: Medium
   - component: network
-    interval: 1s
+    interval: 2s
     metrics:
       - name: rx_bytes_total
         priority: Medium
       - name: tx_bytes_total
         priority: Medium
   - component: chassis
-    interval: 3s
+    interval: 2s
     metrics:
       - name: power
         priority: Medium
@@ -178,3 +178,4 @@ components:
         priority: Medium
       - name: fan_power
         priority: Medium
+
