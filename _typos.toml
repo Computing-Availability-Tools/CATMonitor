@@ -7,6 +7,7 @@
 #   inh   — setpriv --inh-caps flag (inherit capabilities)
 #   nd    — network devices (Go variable name)
 #   pn    — Prometheus name (Go variable name)
+#   ded   — deduction (Go/JS variable name, console health report)
 [default]
 extend-ignore-identifiers-re = [
     "CANN.*", "cann.*",
@@ -16,6 +17,7 @@ extend-ignore-identifiers-re = [
     ".*inh.*",
     ".*nd.*",
     ".*pn.*",
+    ".*ded.*",
     ".*uncatalogued.*",
     ".*Uncatalogued.*",
     ".*uncorrect.*",
@@ -36,6 +38,7 @@ extend-ignore-re = ['(?m)^-[^\r\n]*\bBoardcasting\b']
 extend-exclude = [
     "third_party/*",
     "tests/testdata/*",
+    "features/console/static/vendor/*",
     "*.xmind",
     "*.xlsx",
 ]
