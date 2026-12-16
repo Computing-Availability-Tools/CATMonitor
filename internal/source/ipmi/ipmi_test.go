@@ -31,8 +31,8 @@ func TestParseSDR(t *testing.T) {
 	out := readMock(t, "../../../tests/testdata/ipmitool-sdr-output.txt")
 	sensors := parseSDR(out)
 
-	if len(sensors) != 14 {
-		t.Fatalf("expected 14 sensors, got %d", len(sensors))
+	if len(sensors) != 32 {
+		t.Fatalf("expected 32 sensors, got %d", len(sensors))
 	}
 	first := sensors[0]
 	if first.Name != "CPU1 Temp" {
@@ -73,8 +73,8 @@ func TestSDRWithMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SDR with mock failed: %v", err)
 	}
-	if len(sensors) != 14 {
-		t.Fatalf("expected 14 sensors, got %d", len(sensors))
+	if len(sensors) != 32 {
+		t.Fatalf("expected 32 sensors, got %d", len(sensors))
 	}
 }
 
@@ -267,6 +267,9 @@ func TestIsUsefulSensor(t *testing.T) {
 		"Power Supply 1", "System Fan",
 		"Chassis", "PSU1 Status", "random sensor",
 		"CPU1 VRD Temp", "CPU2 VDDQ Temp", "CPU1 VRM Temp",
+		"CPU1 0V9_TACORE", "CPU2 0V9_TBCORE", "CPU1 0V9_UNCORE",
+		"CPU1 TACORE Temp", "CPU2 TBCORE Temp", "CPU1 UNCORE Temp",
+		"CPU1 VDD Temp", "CPU2 NADVDD Temp", "CPU1 NBDVDD Temp",
 	}
 	for _, name := range notUseful {
 		if isUsefulSensor(name) {

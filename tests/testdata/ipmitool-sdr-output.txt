@@ -12,3 +12,21 @@ CPU1 VRD Temp    | 72.000 degrees C      | ok
 CPU2 VRD Temp    | 73.000 degrees C      | ok
 CPU1 VDDQ Temp   | 55.000 degrees C      | ok
 CPU2 VDDQ Temp   | 56.000 degrees C      | ok
+CPU1 0V9_TACORE   | 71.000 degrees C      | ok
+CPU2 0V9_TACORE   | 74.000 degrees C      | ok
+CPU1 0V9_TBCORE   | 70.000 degrees C      | ok
+CPU2 0V9_TBCORE   | 73.000 degrees C      | ok
+CPU1 0V9_UNCORE   | 68.000 degrees C      | ok
+CPU2 0V9_UNCORE   | 69.000 degrees C      | ok
+CPU1 TACORE Temp  | 66.000 degrees C      | ok
+CPU2 TACORE Temp  | 67.000 degrees C      | ok
+CPU1 TBCORE Temp  | 65.000 degrees C      | ok
+CPU2 TBCORE Temp  | 66.000 degrees C      | ok
+CPU1 UNCORE Temp  | 60.000 degrees C      | ok
+CPU2 UNCORE Temp  | 61.000 degrees C      | ok
+CPU1 VDD Temp     | 75.000 degrees C      | ok
+CPU2 VDD Temp     | 76.000 degrees C      | ok
+CPU1 NADVDD Temp  | 58.000 degrees C      | ok
+CPU2 NADVDD Temp  | 59.000 degrees C      | ok
+CPU1 NBDVDD Temp  | 57.000 degrees C      | ok
+CPU2 NBDVDD Temp  | 58.000 degrees C      | ok

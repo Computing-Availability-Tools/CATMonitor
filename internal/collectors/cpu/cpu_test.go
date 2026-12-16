@@ -407,9 +407,19 @@ func TestCollectIpmiMetrics(t *testing.T) {
 	}
 	// 4 temperature (CPU1/CPU2 Temp + CPU1/CPU2 Core Rem)
 	// + 3 mem_temperature (MEM1 Temp + CPU1/CPU2 MEM Temp)
-	// + 2 power = 9. VRD/VDDQ temps are dropped.
+	// + 2 power = 9. Rail/regulator/domain temps (VRD/VDDQ/VRM, 0V9_*,
+	// VDD/NADVDD/NBDVDD, TACORE/TBCORE/UNCORE) are all dropped.
 	if len(metrics) != 9 {
 		t.Fatalf("expected 9 metrics, got %d", len(metrics))
+	}
+	tempCount := 0
+	for _, m := range metrics {
+		if m.Name == "temperature" {
+			tempCount++
+		}
+	}
+	if tempCount != 4 {
+		t.Errorf("expected exactly 4 temperature instances (generic Temp + Core Rem), got %d", tempCount)
 	}
 	if m := findMetric(metrics, "temperature", "cpu", "1"); m == nil || m.Value != 65.0 {
 		t.Errorf("temperature cpu1: expected 65.0, got %v", m)
@@ -434,11 +444,11 @@ func TestCollectIpmiMetrics(t *testing.T) {
 	if m := findMetricBySensor(metrics, "mem_temperature", "CPU2 MEM Temp"); m == nil || m.Value != 41.0 {
 		t.Errorf("mem_temperature CPU2 MEM Temp: expected 41.0, got %v", m)
 	}
-	// VRD/VDDQ must not leak into any metric.
+	// Rail/regulator/domain temps (VRD/VDDQ/VRM, 0V9_* rails, VDD/NADVDD/
+	// NBDVDD, TACORE/TBCORE/UNCORE) must not leak into any metric.
 	for _, m := range metrics {
-		n := strings.ToLower(m.Labels["sensor"])
-		if strings.Contains(n, "vrd") || strings.Contains(n, "vddq") || strings.Contains(n, "vrm") {
-			t.Errorf("voltage regulator temp leaked: %s (%s)", m.Name, m.Labels["sensor"])
+		if ipmi.IsRailOrDomainTemp(strings.ToLower(m.Labels["sensor"])) {
+			t.Errorf("rail/domain temp leaked: %s (%s)", m.Name, m.Labels["sensor"])
 		}
 	}
 	if m := findMetric(metrics, "power", "cpu", "1"); m == nil || m.Value != 125.5 {

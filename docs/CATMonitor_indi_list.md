@@ -109,7 +109,7 @@ CPU 采集器通过 `/proc`、`/sys`、`lscpu`、`ipmitool`、`/var/log`(mcelog/
 #### 1.3 temperature（CPU温度）
 
 - **数据来源**：`ipmitool`（`ipmitool sdr`，筛选 CPU 核心温度传感器）
-- **采集方法**：调用 `ipmitool sensor` 读取主板传感器列表，按以下规则筛选 CPU 核心温度（每个命中的传感器输出一条指标，靠 `sensor` 标签区分）：① 通用命名 `CPU<n> Temp`；② 部分 BMC 的核心温度命名为 `CPU<n> Core Rem`（名字不含 "Temp"，按 `cpu+core` 匹配）。供电模块温度（`CPU<n> VRD Temp`、`CPU<n> VDDQ Temp`、`CPU<n> VRM Temp`）被排除——它们不是核心温度，且通常比核心更热，混入会拉高健康分与"CPU 最高温度"。来源层采用两级缓存：传感器结果缓存 10s（一次拉取供 temperature/mem_temperature/power 共用），传感器名称缓存 24h（名称缓存有效期内按名称逐个 `ipmitool sensor get`，过期后重新全量扫描；供电温度传感器不进名字缓存，稳态下不查询）；命令执行超时 120s。需 ipmitool 已安装且有 BMC 访问权限；无 BMC 时该指标为空（优雅降级）
+- **采集方法**：调用 `ipmitool sensor` 读取主板传感器列表，按以下规则筛选 CPU 核心温度（每个命中的传感器输出一条指标，靠 `sensor` 标签区分）：① 通用命名 `CPU<n> Temp`；② 部分 BMC 的核心温度命名为 `CPU<n> Core Rem`（名字不含 "Temp"，按 `cpu+core` 匹配）。**供电轨与计算域温度全部排除**（`VRD/VDDQ/VRM` 调压器、`0V9_TACORE/0V9_TBCORE/0V9_UNCORE` 0.9V 轨、`VDD/NADVDD/NBDVDD` 轨、`TACORE/TBCORE/UNCORE` 域温度）——它们不是核心温度，且通常比核心更热，混入会拉高健康分与"CPU 最高温度"；排除名单见 `ipmi.IsRailOrDomainTemp`（采集器匹配与名字缓存两层共用）。来源层采用两级缓存：传感器结果缓存 10s（一次拉取供 temperature/mem_temperature/power 共用），传感器名称缓存 24h（名称缓存有效期内按名称逐个 `ipmitool sensor get`，过期后重新全量扫描；供电/域温度传感器不进名字缓存，稳态下不查询）；命令执行超时 120s。需 ipmitool 已安装且有 BMC 访问权限；无 BMC 时该指标为空（优雅降级）
 - **Labels**：`cpu`（socket 编号）、`sensor`（传感器名）
 - **输出示例**：
 ```json

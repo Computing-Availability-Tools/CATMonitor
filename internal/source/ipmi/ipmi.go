@@ -381,12 +381,11 @@ func isUsefulSensor(name string) bool {
 		return true
 	case strings.HasPrefix(l, "fan") && strings.Contains(l, "power"):
 		return true
-	case strings.Contains(l, "cpu") && strings.Contains(l, "temp") &&
-		!strings.Contains(l, "vrd") && !strings.Contains(l, "vddq") && !strings.Contains(l, "vrm"):
-		// CPU temps, excluding voltage regulator temps (VRD/VDDQ/VRM) —
-		// they are not core temps and no collector wants them.
+	case strings.Contains(l, "cpu") && strings.Contains(l, "temp") && !IsRailOrDomainTemp(l):
+		// CPU temps, excluding voltage regulator temps — they are not
+		// core temps and no collector wants them.
 		return true
-	case strings.Contains(l, "cpu") && strings.Contains(l, "core"):
+	case strings.Contains(l, "cpu") && strings.Contains(l, "core") && !IsRailOrDomainTemp(l):
 		// "CPU1 Core Rem" — core temp naming on BMCs that omit "Temp"
 		// from the sensor name.
 		return true
@@ -396,6 +395,26 @@ func isUsefulSensor(name string) bool {
 		return true
 	case strings.Contains(l, "mem") && strings.Contains(l, "pwr"):
 		return true
+	}
+	return false
+}
+
+// IsRailOrDomainTemp reports whether a lowercased sensor name identifies a
+// voltage-regulator, power-rail or compute-domain temperature rather than a
+// CPU core temp. The fragments cover the naming families seen across BMCs:
+//   - VRD / VDDQ / VRM voltage regulators
+//   - 0V9_* rails (0V9_TACORE, 0V9_TBCORE, 0V9_UNCORE)
+//   - VDD / NADVDD / NBDVDD rails ("vdd" also subsumes "vddq")
+//   - TACORE / TBCORE / UNCORE domain sensors (they contain "core"/"temp"
+//     and would otherwise match the cpu+core / cpu+temp rules)
+//
+// The cpu collector's ipmi matching shares this list so both layers — the
+// targeted-fetch name cache and the metric matching — stay consistent.
+func IsRailOrDomainTemp(lowerName string) bool {
+	for _, frag := range []string{"vrd", "vddq", "vrm", "0v9", "vdd", "tacore", "tbcore", "uncore"} {
+		if strings.Contains(lowerName, frag) {
+			return true
+		}
 	}
 	return false
 }

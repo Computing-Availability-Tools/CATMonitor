@@ -183,9 +183,10 @@ func (c *CPUCollector) collectMCEErrors(now time.Time) ([]collector.Metric, erro
 // collectTemperature (decision E: temperature source switched to ipmi).
 //
 // Sensor matching order matters:
-//   - VRD/VDDQ/VRM (voltage regulator temps) are dropped first: they shadow
-//     the generic cpu+temp rule and pollute temperature/power-based health
-//     with hotter regulator readings.
+//   - Rail/regulator/domain temps are dropped first (ipmi.IsRailOrDomainTemp:
+//     VRD/VDDQ/VRM regulators, 0V9_*/VDD/NADVDD/NBDVDD rails, TACORE/TBCORE/
+//     UNCORE domain sensors) — they shadow the generic rules and pollute
+//     temperature/power-based health with hotter rail readings.
 //   - mem+temp runs before cpu+temp so "CPU1 MEM Temp" (memory-region temp
 //     carrying a CPU prefix) maps to mem_temperature, not temperature.
 //   - cpu+core covers "CPU1 Core Rem" (core temp naming used by some BMCs);
@@ -199,8 +200,11 @@ func (c *CPUCollector) collectIpmiMetrics(now time.Time) ([]collector.Metric, er
 	for _, s := range sensors {
 		name := strings.ToLower(s.Name)
 		switch {
-		case strings.Contains(name, "vrd") || strings.Contains(name, "vddq") || strings.Contains(name, "vrm"):
-			// Voltage regulator temperature — not a CPU core temp; drop.
+		case ipmi.IsRailOrDomainTemp(name):
+			// Voltage-regulator / power-rail / compute-domain temps (VRD,
+			// VDDQ, VRM, 0V9_* rails, VDD/NADVDD/NBDVDD, TACORE/TBCORE/
+			// UNCORE) — not core temps; drop. Shares the fragment list with
+			// the ipmi name cache (ipmi.IsRailOrDomainTemp).
 		case strings.Contains(name, "mem") && strings.Contains(name, "temp"):
 			metrics = append(metrics, collector.Metric{
 				Component: "cpu", Name: "mem_temperature", Value: roundFloat(s.Value, 1), Unit: "°C",
