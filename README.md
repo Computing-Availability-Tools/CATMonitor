@@ -21,7 +21,8 @@ CATMonitor 是 CAT (Computing Availability Tools) 系列软件之一，用于采
 - **Snapshot 统一生产**：daemon 作为唯一 snapshot 生产者，产出 per-component `snapshot_<comp>.json` + 全局 `snapshot.json`（health/collectors/intervals/system_specs）；只读特性（web/dfee）消费快照而不再各自采集，避免重复跑硬件
 - **Web 仪表盘**：独立 `catmonitor-web` 二进制，**只读消费** daemon 产出的 snapshot，可视化单机健康度与各部件指标，默认端口 19322
 - **能效监控（dfee）**：独立 `catmonitor-dfee` 二进制，**只读消费** snapshot 渲染能效指标实时图表 SPA（卡片拖拽缩放、多选下拉筛选、模块折叠），默认端口 19323；**内置 Prometheus exporter**（`:9333/metrics`）将 snapshot 映射为 `node_*`/`dsmi_*`/`ipmi_*`/`static_*` 格式，无需额外进程
-- **Prometheus 导出（exporter）**：daemon 内置 `/metrics` 端点（`:19320`），一次采集同时落盘 JSONL + 缓存导出，零额外进程
+- **Prometheus 导出（exporter）**：daemon 内置 `/metrics` 端点（`:19320`），一次采集同时落盘 JSONL + 缓存导出，零额外进程；同端口提供只读 `/snapshot` 与 `/snapshot/<component>` 快照端点供远程消费者拉取
+- **机队控制台（console）**：独立 `catmonitor-console` 二进制，部署于一台通算服务器，汇总多台 CATMonitor 节点的健康状态：机队总览/节点详情/离线检测/转变式告警（事件 JSONL 留痕 + webhook 推送），只读拉取各节点快照（`configs/console.yaml` 静态节点表），默认端口 19324，规格见 [console_SPEC.md](features/console/console_SPEC.md)
 - **容器化部署**：`docker/` 提供 Generic、NVIDIA GPU、Ascend NPU 三类 Control 镜像，以及可选 CPU/NPU Stress workload 镜像；Monitoring-only 保持 daemon + Web + DFeE 三服务，详见 [容器化文档](docker/README.md)
 - **指标采集目录**：`configs/metrics.yaml` 统一管控采哪些指标、优先级、默认是否采集，模块可覆盖
 - **Feature-scoped 采集**：`features` 配置列表声明各特性所需指标，`internal/metrics` 以 `SetFeatureScope` 建立白名单（各 feature `metrics.yaml` 的并集）；非空时只采白名单内且 `priority ≥ min_priority` 的指标，`AnyWanted` 跳过产出全 out-of-scope 的子方法，避免空跑硬件；空则用默认目录全集。同时 `ComponentIntervals` 取各 feature `metrics.yaml` 声明 interval 的**最小值**派生每组件采集 cadence（C_comp），覆盖 `collectors.<name>.interval`，使 feature 所需刷新节奏成为采集节奏
@@ -49,9 +50,9 @@ CATMonitor 是 CAT (Computing Availability Tools) 系列软件之一，用于采
 ## 快速开始
 
 ```bash
-# 编译（daemon + web + dfee 三个二进制）
+# 编译（daemon + web + dfee + console 四个二进制）
 go version             # 必须为 Go 1.23.4 或更高版本
-make all               # 或分别 make build / make web / make dfee
+make all               # 或分别 make build / make web / make dfee / make console
 
 # 节点存在多个 Go 版本时，显式指定已安装的新工具链
 make all GO=/opt/catmonitor/toolchains/go1.25.1/bin/go
@@ -132,6 +133,7 @@ catmonitor stress cancel --job JOB_ID
 | [features/web/Web_SPEC.md](features/web/Web_SPEC.md) | Web 仪表盘规格 |
 | [features/dfee/dfee_SPEC.md](features/dfee/dfee_SPEC.md) | 能效监控模块规格 |
 | [features/exporter/exporter_SPEC.md](features/exporter/exporter_SPEC.md) | Prometheus 导出模块规格 |
+| [features/console/console_SPEC.md](features/console/console_SPEC.md) | 机队控制台（汇总多节点监控）模块规格 |
 | [features/faultsub/faultsub_SPEC.md](features/faultsub/faultsub_SPEC.md) | 故障订阅推送模块规格 |
 | [features/stragglerout/stragglerout_SPEC.md](features/stragglerout/stragglerout_SPEC.md) | 落后节点 KPI 输出模块规格 |
 
@@ -152,7 +154,8 @@ CATMonitor/
 │   ├── snapshot/            #   Snapshot 统一生产（PerCompWriter + GlobalWriter + 原子写/只读读）
 │   ├── web/                 #   Web 仪表盘（catmonitor-web，只读消费 snapshot）
 │   ├── dfee/                #   能效监控（catmonitor-dfee 独立二进制，package main，只读消费 snapshot + 内置 Prometheus exporter :9333）
-│   ├── exporter/            #   Prometheus 导出（CachingStorage + /metrics）
+│   ├── exporter/            #   Prometheus 导出（CachingStorage + /metrics + /snapshot 只读路由）
+│   ├── console/             #   机队控制台（catmonitor-console，汇总多节点：轮询/告警/UI）
 │   ├── faultsub/            #   故障订阅推送（FaultStorage + HTTP Webhook + REST）
 │   └── stragglerout/        #   落后节点 KPI 文件输出（StragglerStorage + KPIWriter）
 ├── configs/                 # 默认配置（catmonitor.yaml + metrics.yaml）

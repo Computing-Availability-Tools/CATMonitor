@@ -1,0 +1,147 @@
+/* CATMonitor Console base styles — reset, layout shell, typography.
+   Layout: fixed topbar + collapsible sidebar + scrollable main region
+   (console_UI.md §4). */
+
+* { box-sizing: border-box; margin: 0; padding: 0; }
+
+html, body {
+  height: 100%;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-13);
+  line-height: 1.5;
+}
+
+/* Numeric alignment everywhere — a monitoring console basic. */
+body { font-variant-numeric: tabular-nums; }
+
+a { color: var(--accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+code, .mono { font-family: var(--font-mono); }
+
+/* App shell --------------------------------------------------------- */
+
+#app { display: flex; flex-direction: column; height: 100vh; }
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  height: var(--topbar-h);
+  padding: 0 var(--sp-4);
+  background: var(--bg-panel);
+  border-bottom: 1px solid var(--border-subtle);
+  flex: none;
+}
+
+.topbar-brand {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  font-size: var(--fs-14);
+  font-weight: 600;
+}
+
+.topbar-brand .logo {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius);
+  background: linear-gradient(135deg, #76B900 0%, #76B900 55%, #4C8DFF 55%, #4C8DFF 100%);
+  display: inline-block;
+}
+
+.topbar-brand em { font-style: normal; color: var(--text-secondary); font-weight: 400; }
+
+.topbar-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.topbar-clock { color: var(--text-muted); font-family: var(--font-mono); font-size: var(--fs-12); }
+.topbar-refresh { display: flex; align-items: center; gap: var(--sp-1); color: var(--text-secondary); font-size: var(--fs-12); }
+
+.layout { display: flex; flex: 1; min-height: 0; }
+
+.sidebar {
+  width: var(--sidebar-w);
+  flex: none;
+  background: var(--bg-panel);
+  border-right: 1px solid var(--border-subtle);
+  padding: var(--sp-2);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sidebar a {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 8px 10px;
+  border-radius: var(--radius);
+  border-left: 2px solid transparent;
+  color: var(--text-secondary);
+  font-size: var(--fs-13);
+}
+
+.sidebar a:hover { background: var(--bg-card-hover); color: var(--text-primary); text-decoration: none; }
+
+.sidebar a.active {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+  color: var(--text-primary);
+}
+
+.sidebar .nav-icon { width: 18px; text-align: center; opacity: 0.9; }
+
+.main {
+  flex: 1;
+  min-width: 0;
+  overflow-y: auto;
+  padding: var(--sp-4);
+}
+
+.main-inner { max-width: 1600px; margin: 0 auto; }
+
+/* Section rhythm: blocks stack with consistent vertical gaps. */
+.section { margin-bottom: var(--sp-4); }
+
+.section-title {
+  font-size: var(--fs-16);
+  font-weight: 600;
+  margin-top: var(--sp-3);    /* breathing room above each titled block */
+  margin-bottom: var(--sp-3);
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.section-title .sub { font-size: var(--fs-12); color: var(--text-muted); font-weight: 400; }
+
+/* Scrollbars + focus ------------------------------------------------ */
+
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--border-default); border-radius: 5px; }
+::-webkit-scrollbar-thumb:hover { background: var(--border-strong); }
+::-webkit-scrollbar-track { background: transparent; }
+
+:focus-visible { outline: 2px solid var(--border-strong); outline-offset: 1px; border-radius: var(--radius); }
+
+/* Utility ------------------------------------------------------------ */
+
+.muted { color: var(--text-muted); }
+.secondary { color: var(--text-secondary); }
+.unit { color: var(--text-muted); font-size: var(--fs-12); font-weight: 400; }
+.right { text-align: right; }
+
+/* Responsive (console_UI.md §4): nav collapses at 960px. */
+@media (max-width: 960px) {
+  .sidebar { width: var(--sidebar-w-collapsed); }
+  .sidebar a span.nav-label { display: none; }
+  .sidebar a { justify-content: center; padding: 10px 0; }
+  .topbar-brand em { display: none; }
+}

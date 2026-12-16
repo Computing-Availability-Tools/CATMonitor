@@ -3,7 +3,7 @@
 	test-stress-race test-stress-e2e test-stress-build \
 	test-stress-container-e2e test-stress-web \
 	test-stress-build-cpu test-stress-build-npu test-stress-deployment \
-	test-stress-audit audit-stress-release install-stress-resources lint check format clean web dfee \
+	test-stress-audit audit-stress-release install-stress-resources lint check format clean web dfee console \
 	skills-install skills-lint
 
 GO ?= go
@@ -20,7 +20,7 @@ BIN=bin/catmonitor
 DCMI_HDR ?= /usr/local/Ascend/driver/include/dcmi_interface_api.h
 DCMITAG  ?= $(if $(wildcard $(DCMI_HDR)),-tags dcmi,)
 
-all: build web dfee
+all: build web dfee console
 
 build:
 	@echo "build daemon (dcmi: $(if $(DCMITAG),on,off))"
@@ -34,6 +34,10 @@ web:
 dfee:
 	@mkdir -p bin
 	$(GO) build -o bin/catmonitor-dfee ./features/dfee
+
+console:
+	@mkdir -p bin
+	$(GO) build -o bin/catmonitor-console ./features/console
 
 test:
 	$(GO) test ./...

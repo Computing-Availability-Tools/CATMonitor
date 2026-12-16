@@ -10,6 +10,48 @@ import (
 	"github.com/Computing-Availability-Tools/CATMonitor/internal/collector"
 )
 
+// The global snapshot merges live scheduler run statuses into its collector
+// list on every write, so consumers can tell "no hardware" (empty) from
+// "collector failing" (error) — while preserving daemon-set disabled state.
+func TestGlobalWriterMergesCollectorStatus(t *testing.T) {
+	dir := t.TempDir()
+	src := &fakeMetricSource{ready: true, metrics: []collector.Metric{
+		{Component: "cpu", Name: "usage", Value: 42, Timestamp: time.Now()},
+	}}
+	w := NewGlobalWriter(src, dir, time.Hour, nil)
+	w.SetCollectors([]CollectorInfo{
+		{Name: "cpu", Component: "cpu", Priority: "High", Interval: "3s", Enabled: true},
+		{Name: "npu", Component: "npu", Priority: "High", Interval: "3s", Enabled: true},
+		{Name: "gpu", Component: "gpu", Priority: "High", Interval: "3s", Enabled: false, Status: "disabled"},
+	})
+	w.SetStatusSource(func() map[string]collector.RunStatus {
+		return map[string]collector.RunStatus{
+			"cpu": {Status: collector.StatusOK},
+			"npu": {Status: collector.StatusError, LastError: "dcmi init failed"},
+		}
+	})
+
+	w.writeOnce()
+
+	got, err := ReadGlobal(filepath.Join(dir, "snapshot.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	byName := map[string]CollectorInfo{}
+	for _, c := range got.Collectors {
+		byName[c.Name] = c
+	}
+	if byName["cpu"].Status != collector.StatusOK {
+		t.Errorf("cpu status = %q, want ok", byName["cpu"].Status)
+	}
+	if byName["npu"].Status != collector.StatusError || byName["npu"].LastError != "dcmi init failed" {
+		t.Errorf("npu = %+v, want error + last_error", byName["npu"])
+	}
+	if byName["gpu"].Status != "disabled" {
+		t.Errorf("gpu status = %q, want daemon-set disabled preserved (no live source entry)", byName["gpu"].Status)
+	}
+}
+
 // Run writes a global snapshot immediately once the source is ready, then on
 // every tick, and returns when ctx is canceled.
 func TestGlobalWriterRun(t *testing.T) {

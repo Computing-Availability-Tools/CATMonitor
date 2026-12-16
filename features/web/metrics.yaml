@@ -1,6 +1,6 @@
-components:
+﻿components:
   - component: cpu
-    interval: 3s
+    interval: 10s
     metrics:
       - name: usage
         priority: High
@@ -92,7 +92,7 @@ components:
       - name: numa_info
         priority: Low
   - component: memory
-    interval: 3s
+    interval: 10s
     metrics:
       - name: usage
         priority: High
@@ -138,7 +138,7 @@ components:
       - name: usage_detail
         priority: Medium
   - component: disk
-    interval: 5s
+    interval: 10s
     metrics:
       - name: space_usage
         priority: High
@@ -157,7 +157,7 @@ components:
       - name: space_detail
         priority: Medium
   - component: gpu
-    interval: 3s
+    interval: 10s
     metrics:
       - name: utilization
         priority: High
@@ -174,7 +174,7 @@ components:
       - name: clock_frequency
         priority: Low
   - component: npu
-    interval: 3s
+    interval: 10s
     metrics:
       - name: utilization
         priority: High
@@ -331,7 +331,7 @@ components:
       - name: hccs_rx_bandwidth
         priority: Medium
   - component: network
-    interval: 3s
+    interval: 10s
     metrics:
       - name: throughput
         priority: High
@@ -348,7 +348,7 @@ components:
       - name: tx_bytes_total
         priority: Medium
   - component: chassis
-    interval: 3s
+    interval: 60s
     metrics:
       - name: power
         priority: Medium

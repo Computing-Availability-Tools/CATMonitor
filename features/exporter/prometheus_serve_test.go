@@ -38,7 +38,7 @@ func TestServeMetricsEndpoints(t *testing.T) {
 	addr := freePort(t)
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 
-	go ServeMetrics(addr, store, logger)
+	go ServeMetrics(addr, store, "", logger)
 
 	base := "http://" + addr
 	client := &http.Client{Timeout: 2 * time.Second}

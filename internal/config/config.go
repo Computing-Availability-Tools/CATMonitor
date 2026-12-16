@@ -21,6 +21,7 @@ type Config struct {
 	FaultSub        FaultSubConfig          `yaml:"faultsub"`
 	StragglerOutput StragglerOutputConfig   `yaml:"straggler_output"`
 	Snapshot        SnapshotConfig          `yaml:"snapshot"`
+	Exporter        ExporterConfig          `yaml:"exporter"`
 }
 
 type ServerConfig struct {
@@ -66,6 +67,15 @@ type StragglerOutputConfig struct {
 type SnapshotConfig struct {
 	Enabled bool   `yaml:"enabled"`
 	Dir     string `yaml:"dir"`
+}
+
+// ExporterConfig configures the daemon's built-in Prometheus/snapshot HTTP
+// exporter. The default keeps the historical :19320; deployments behind a
+// NAT that maps a dedicated public port range to each machine (fleet
+// topologies) override it so remote consumers such as catmonitor-console can
+// reach the node.
+type ExporterConfig struct {
+	Addr string `yaml:"addr"`
 }
 
 type legacyStressConfig struct {
@@ -143,6 +153,7 @@ func Default() *Config {
 			Retention: 15 * 24 * time.Hour, FlushInterval: 60 * time.Second,
 		},
 		Snapshot: SnapshotConfig{Enabled: false, Dir: platform.DataDir() + "/snapshot"},
+		Exporter: ExporterConfig{Addr: ":19320"},
 	}
 }
 

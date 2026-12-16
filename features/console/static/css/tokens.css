@@ -1,0 +1,72 @@
+/* CATMonitor Console design tokens — console_UI.md §2–§3.
+   The single source of truth for colors, typography, spacing and shape.
+   Components must reference tokens, never hardcode values. */
+
+:root {
+  /* Backgrounds: canvas / panel / card three-level dark scheme */
+  --bg-canvas: #0A0F1C;
+  --bg-panel: #101728;
+  --bg-card: #151F33;
+  --bg-card-hover: #1A2440;
+  --bg-inset: #0C1322;
+
+  /* Text */
+  --text-primary: #E8EDF7;
+  --text-secondary: #9AA4BC;
+  --text-muted: #667085;
+  --text-disabled: #475069;
+
+  /* Borders */
+  --border-subtle: #1F2A44;
+  --border-default: #2A3854;
+  --border-strong: #3A4A6E;
+
+  /* Semantic status colors + soft backgrounds */
+  --ok: #34B37E;
+  --ok-soft: rgba(52, 179, 126, 0.12);
+  --warn: #E5A93D;
+  --warn-soft: rgba(229, 169, 61, 0.12);
+  --crit: #E5484D;
+  --crit-soft: rgba(229, 72, 77, 0.14);
+  --offline: #6B7280;
+  --offline-soft: rgba(107, 114, 128, 0.14);
+  --accent: #4C8DFF;
+  --accent-soft: rgba(76, 141, 255, 0.14);
+  --info: #2CC5C0;
+  --info-soft: rgba(44, 197, 192, 0.12);
+
+  /* Chart series palette (cycled, 6 max; red reserved for anomalies) */
+  --series-1: #4C8DFF;
+  --series-2: #2CC5C0;
+  --series-3: #9B7EF2;
+  --series-4: #E58A3D;
+  --series-5: #5BC08F;
+  --series-6: #E5484D;
+
+  /* Typography */
+  --font-ui: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
+  --fs-12: 12px;
+  --fs-13: 13px;
+  --fs-14: 14px;
+  --fs-16: 16px;
+  --fs-22: 22px;
+  --fs-28: 28px;
+
+  /* Spacing: 8px grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+
+  /* Shape */
+  --radius: 4px;
+  --radius-lg: 6px;
+
+  /* Layout */
+  --topbar-h: 48px;
+  --sidebar-w: 208px;
+  --sidebar-w-collapsed: 56px;
+}

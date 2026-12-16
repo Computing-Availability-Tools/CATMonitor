@@ -197,6 +197,8 @@ func runDaemon() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
+	var gw *snapshot.GlobalWriter
+
 	// The daemon is the only Stress Controller. In monitoring-only mode it
 	// creates neither the control socket nor an executor, so Docker remains an
 	// optional dependency of the explicit Stress profile.
@@ -259,15 +261,22 @@ func runDaemon() {
 		intervals := make(map[string]int, len(regAll))
 		for _, c := range regAll {
 			interval := c.DefaultInterval()
+			enabled := c.DefaultEnabled()
 			if cc, ok := collectorCfgs[c.Name()]; ok {
 				interval = cc.Interval
+				enabled = cc.Enabled
+			}
+			status := ""
+			if !enabled {
+				status = "disabled"
 			}
 			collectors = append(collectors, snapshot.CollectorInfo{
 				Name:      c.Name(),
 				Component: c.Component(),
 				Priority:  c.Priority().String(),
 				Interval:  interval.String(),
-				Enabled:   c.DefaultEnabled(),
+				Enabled:   enabled,
+				Status:    status,
 			})
 			intervals[c.Component()] = int(interval / time.Millisecond)
 		}
@@ -279,7 +288,7 @@ func runDaemon() {
 			}
 		}
 		refresh := time.Duration(minMS) * time.Millisecond
-		gw := snapshot.NewGlobalWriter(cacheStore, cfg.Snapshot.Dir, refresh, logger)
+		gw = snapshot.NewGlobalWriter(cacheStore, cfg.Snapshot.Dir, refresh, logger)
 		gw.SetCollectors(collectors)
 		gw.SetIntervals(intervals)
 		go gw.Run(ctx)
@@ -310,8 +319,29 @@ func runDaemon() {
 	scheduler := collector.NewScheduler(collector.DefaultRegistry, sink, logger)
 	scheduler.SetFilter(metrics.Filter)
 
-	// Prometheus exporter endpoint
-	go exporter.ServeMetrics(":19320", cacheStore, logger)
+	// Surface live collector run statuses (ok / empty / error + last error)
+	// in every global snapshot so consumers (console / web) can distinguish
+	// "no such hardware" (expected empty) from "collector failing while
+	// hardware may exist" (must alert).
+	if gw != nil {
+		gw.SetStatusSource(scheduler.RunStatuses)
+	}
+
+	// Prometheus exporter endpoint (default :19320; NAT deployments override
+	// exporter.addr so remote consumers can reach the node through a mapped
+	// port). When snapshot production is enabled the same listener also
+	// serves the snapshot files read-only (GET /snapshot,
+	// GET /snapshot/<component>) for remote consumers such as
+	// catmonitor-console; otherwise no snapshot routes are registered.
+	exporterSnapshotDir := ""
+	if cfg.Snapshot.Enabled {
+		exporterSnapshotDir = cfg.Snapshot.Dir
+	}
+	exporterAddr := cfg.Exporter.Addr
+	if exporterAddr == "" {
+		exporterAddr = ":19320"
+	}
+	go exporter.ServeMetrics(exporterAddr, cacheStore, exporterSnapshotDir, logger)
 
 	scheduler.Start(ctx, collectorCfgs)
 

@@ -1,0 +1,62 @@
+# CATMonitor Console Configuration File
+#
+# catmonitor-console 汇总多台部署了 CATMonitor daemon 的服务器,
+# 提供机队级监控与可视化。部署于任意一台可访问各节点 :19320 的
+# 通算服务器上。功能规格见 features/console/console_SPEC.md。
+
+# 监听地址(端口被占用时自动 +1,同 catmonitor-web)
+listen: ":19324"
+
+# 拉取轮询
+poll:
+  interval: 15s         # 每节点默认轮询周期
+  timeout: 5s           # 单次拉取 HTTP 超时(须小于 interval)
+  offline_after: 45s    # 超过该时长未成功拉取 → 判定离线
+  max_concurrency: 16   # 并发在途请求上限
+
+# 数据目录(告警事件 JSONL: events.jsonl)
+data_dir: /var/lib/catmonitor-console
+
+# 阈值告警
+alert:
+  health_threshold: 60  # 健康分低于此值触发 node_critical(Grade Critical 边界)
+
+# 出站通知(可选;事件异步 POST,超时 5s、重试 1 次)
+notify:
+  webhook_url: ""
+
+# 业务分组(可选)。将多台节点按业务聚合监控:
+#   nodes: 显式列举成员节点名;selector: 按标签自动发现(全部匹配)
+#   alert: 分组级阈值告警(转变触发,持续不重复)
+groups:
+  - name: llm-train
+    description: "大模型训练集群"
+    nodes: [train-01, train-02, train-03]
+    alert:
+      min_online: 2          # 在线节点数 < 2 → group_offline
+      min_avg_score: 75      # 集群平均分 < 75 → group_degraded
+
+  - name: llm-infer
+    description: "推理服务集群"
+    selector:
+      workload: vllm-ascend   # 匹配 labels.workload == vllm-ascend 的节点
+    alert:
+      min_online_ratio: 0.75  # 在线比例 < 75% → group_offline
+
+# 静态节点表。addr 为节点 daemon exporter 地址(缺省端口自动补 :19320);
+# labels 为自由键值,用于界面展示与分组 selector 匹配;web_url 可选,指向
+# 该节点的 catmonitor-web 仪表盘(NAT 部署时为其分配的公网地址),设置后
+# UI 的节点卡片/列表/详情页会显示"Web ↗"跳转按钮(新窗口打开)。
+nodes:
+  - name: train-node-01
+    addr: "10.0.0.11:19320"
+    interval: 15s        # 可选:覆盖默认轮询周期
+    web_url: "http://10.0.0.11:19322"   # 可选:该节点的 catmonitor-web
+    labels:
+      cluster: train-a
+      room: "A1-03"
+  - name: infer-node-07
+    addr: "10.0.0.12"
+    labels:
+      cluster: infer-b
+      workload: vllm-ascend   # 被 llm-infer 分组的 selector 匹配

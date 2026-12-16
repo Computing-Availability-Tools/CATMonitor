@@ -99,9 +99,12 @@ func Encode(metrics []collector.Metric) []byte {
 }
 
 // ServeMetrics starts an HTTP server exposing the cached metrics in
-// Prometheus text format. Blocks until the server stops (intended to run
-// in a goroutine alongside the daemon's main loop).
-func ServeMetrics(addr string, store *CachingStorage, logger *slog.Logger) {
+// Prometheus text format and, when snapshotDir is non-empty, read-only
+// passthrough routes for the daemon-produced snapshot files. Blocks until the
+// server stops (intended to run in a goroutine alongside the daemon's main
+// loop). An empty snapshotDir registers no snapshot routes, leaving behavior
+// identical to before the parameter existed.
+func ServeMetrics(addr string, store *CachingStorage, snapshotDir string, logger *slog.Logger) {
 	mux := http.NewServeMux()
 
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +125,11 @@ func ServeMetrics(addr string, store *CachingStorage, logger *slog.Logger) {
 		}
 	})
 
-	logger.Info("exporter listening", "addr", addr)
+	if snapshotDir != "" {
+		registerSnapshotRoutes(mux, snapshotDir)
+	}
+
+	logger.Info("exporter listening", "addr", addr, "snapshot_routes", snapshotDir != "")
 	if err := http.ListenAndServe(addr, mux); err != nil {
 		logger.Error("exporter server error", "error", err)
 	}

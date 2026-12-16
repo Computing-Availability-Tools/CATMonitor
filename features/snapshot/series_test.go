@@ -46,11 +46,17 @@ func TestTrackedSeriesInvariants(t *testing.T) {
 	for _, want := range []string{
 		"cpu_temperature", "cpu_avg_freq",
 		"memory_fragmentation", "memory_swap_in",
-		"disk_io_wait", "disk_iops", "disk_throughput",
+		"disk_iops", "disk_throughput", "disk_read_latency", "disk_write_latency",
 		"network_throughput", "network_packet_count", "network_error_packets", "network_dropped_packets",
+		"chassis_inlet_temp", "chassis_outlet_temp", "chassis_power", "chassis_fan_speed",
 	} {
 		if !seen[want] {
 			t.Errorf("v0.2.0 series %q missing from TrackedSeries", want)
+		}
+	}
+	for _, gone := range []string{"disk_io_wait", "disk_space_usage"} {
+		if seen[gone] {
+			t.Errorf("series %q must no longer be tracked (deliberately dropped)", gone)
 		}
 	}
 }
@@ -90,6 +96,134 @@ func TestFilterStatic(t *testing.T) {
 
 // TestUpdateHistoryV02Metrics feeds synthetic v0.2.0 metrics and verifies the
 // history keys are produced with the correct value under each mode/label rule.
+// Split specs emit one series per distinct device next to the aggregate:
+// the aggregate stays max-across-cards (backward compatible), per-device keys
+// carry "<key>@<npu_id>" for consumers that filter per device.
+func TestUpdateHistorySplitSeries(t *testing.T) {
+	h := NewHistory(60)
+	h.Update([]collector.Metric{
+		metric("npu", "temperature", 49, map[string]string{"npu_id": "5"}),
+	})
+	hist := h.Update([]collector.Metric{
+		metric("npu", "temperature", 53, map[string]string{"npu_id": "2"}),
+		metric("npu", "temperature", 49, map[string]string{"npu_id": "5"}),
+		metric("npu", "temperature", 51, map[string]string{"npu_id": "2", "chip_id": "0"}),
+		metric("npu", "utilization", 10, map[string]string{"npu_id": "2"}),
+		metric("npu", "utilization", 30, map[string]string{"npu_id": "5"}),
+	})
+
+	cases := []struct {
+		key  string
+		want []float64
+	}{
+		{"npu_temperature", []float64{49, 53}}, // aggregate max per cycle
+		{"npu_temperature@2", []float64{53}},   // card 2 first reports in cycle 2 (max of 53/51)
+		{"npu_temperature@5", []float64{49, 49}},
+		{"npu_utilization", []float64{30}},
+		{"npu_utilization@2", []float64{10}},
+		{"npu_utilization@5", []float64{30}},
+	}
+	for _, c := range cases {
+		got, ok := hist[c.key]
+		if !ok {
+			t.Errorf("history[%q] not produced", c.key)
+			continue
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+			continue
+		}
+		for i := range c.want {
+			if got[i] != c.want[i] {
+				t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+				break
+			}
+		}
+	}
+
+	// Non-split specs gain no extra keys.
+	if _, ok := hist["cpu_usage@0"]; ok {
+		t.Error("non-split specs must not emit @-keys")
+	}
+}
+
+// A dual-chip card (same npu_id, chip_id 0 and 1) emits three levels beside
+// the aggregate: card (max across its chips, "@<npu>") and per-chip
+// ("@<npu>.<chip>"). Consumers show "all" at card level and reveal chips
+// inside a card view.
+func TestUpdateHistorySplitNestedChips(t *testing.T) {
+	h := NewHistory(60)
+	hist := h.Update([]collector.Metric{
+		metric("npu", "temperature", 53, map[string]string{"npu_id": "0", "chip_id": "0"}),
+		metric("npu", "temperature", 57, map[string]string{"npu_id": "0", "chip_id": "1"}),
+		metric("npu", "temperature", 44, map[string]string{"npu_id": "5", "chip_id": "0"}),
+		metric("npu", "temperature", 40, map[string]string{"npu_id": "7"}), // no chip_id label
+	})
+
+	cases := []struct {
+		key  string
+		want []float64
+	}{
+		{"npu_temperature", []float64{57}},   // aggregate max across everything
+		{"npu_temperature@0", []float64{57}}, // card 0 = max(53 chip0, 57 chip1)
+		{"npu_temperature@0.0", []float64{53}},
+		{"npu_temperature@0.1", []float64{57}},
+		{"npu_temperature@5", []float64{44}}, // single-chip card
+		{"npu_temperature@5.0", []float64{44}},
+	}
+	for _, c := range cases {
+		got, ok := hist[c.key]
+		if !ok {
+			t.Errorf("history[%q] not produced", c.key)
+			continue
+		}
+		if len(got) != len(c.want) {
+			t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+			continue
+		}
+		for i := range c.want {
+			if got[i] != c.want[i] {
+				t.Errorf("history[%q] = %v want %v", c.key, got, c.want)
+				break
+			}
+		}
+	}
+
+	// Metrics without the chip label still join card + aggregate levels only.
+	if _, ok := hist["npu_temperature@7"]; !ok {
+		t.Error("card-level key must exist for metrics without chip_id")
+	}
+	if _, ok := hist["npu_temperature@7.0"]; ok {
+		t.Error("metrics missing chip_id must not emit chip-level keys")
+	}
+}
+
+// splitTrim normalizes split values so metrics whose label formats differ
+// join one device dimension. No shipped spec needs it anymore (space_usage
+// left the list), so the mechanism is exercised through a temporarily
+// injected spec.
+func TestUpdateHistorySplitTrim(t *testing.T) {
+	orig := TrackedSeries
+	TrackedSeries = append(append([]seriesSpec(nil), orig...),
+		seriesSpec{component: "disk", name: "space_usage", key: "disk_space_usage", mode: 1, split: "device", splitTrim: "/dev/"})
+	defer func() { TrackedSeries = orig }()
+
+	h := NewHistory(60)
+	hist := h.Update([]collector.Metric{
+		metric("disk", "space_usage", 50, map[string]string{"device": "/dev/sda", "mount_point": "/"}),
+		metric("disk", "iops", 100, map[string]string{"device": "sda", "direction": "read"}),
+		metric("network", "throughput", 5000, map[string]string{"interface": "eth0", "direction": "rx"}),
+	})
+	for _, k := range []string{"disk_space_usage@sda", "disk_iops@sda", "network_throughput@eth0"} {
+		if _, ok := hist[k]; !ok {
+			t.Errorf("history[%q] not produced", k)
+		}
+	}
+	if _, ok := hist["disk_space_usage@/dev/sda"]; ok {
+		t.Error("splitTrim must strip the /dev/ prefix from split keys")
+	}
+}
+
 func TestUpdateHistoryV02Metrics(t *testing.T) {
 	h := NewHistory(60)
 	metrics := []collector.Metric{
@@ -111,6 +245,8 @@ func TestUpdateHistoryV02Metrics(t *testing.T) {
 		metric("disk", "iops", 150, map[string]string{"device": "sda", "direction": "write"}),
 		metric("disk", "throughput", 10.0, map[string]string{"device": "sda", "direction": "read"}),
 		metric("disk", "throughput", 20.0, map[string]string{"device": "sda", "direction": "write"}),
+		metric("disk", "read_latency", 0.5, map[string]string{"device": "sda"}),
+		metric("disk", "write_latency", 2.5, map[string]string{"device": "sda"}),
 		metric("npu", "power_draw", 6.5, map[string]string{"npu_id": "0"}),
 		metric("npu", "power_draw", 8.0, map[string]string{"npu_id": "1"}),
 		metric("network", "throughput", 5000, map[string]string{"interface": "eth0", "direction": "rx"}),
@@ -134,19 +270,26 @@ func TestUpdateHistoryV02Metrics(t *testing.T) {
 		{"cpu_load_average", 1.5, true},
 		{"memory_usage", 30.0, true},
 		{"memory_swap_usage", 0.0, false},
-		{"disk_space_usage", 80.0, true},
 		{"cpu_temperature", 60.0, true},
 		{"cpu_avg_freq", 2400, true},
 		{"memory_fragmentation", 45.0, true},
 		{"memory_swap_in", 10, true},
-		{"disk_io_wait", 1.2, true},
 		{"disk_iops", 150, true},
 		{"disk_throughput", 20.0, true},
+		{"disk_read_latency", 0.5, true},
+		{"disk_write_latency", 2.5, true},
 		{"npu_power_draw", 8.0, true},
 		{"network_throughput", 5000, true},
 		{"network_packet_count", 100, true},
 		{"network_error_packets", 2, true},
 		{"network_dropped_packets", 5, true},
+	}
+	// Dropped series must not be produced even though the fixture still
+	// carries the metrics (collectors keep emitting them).
+	for _, gone := range []string{"disk_space_usage", "disk_io_wait"} {
+		if _, ok := hist[gone]; ok {
+			t.Errorf("history[%q] must not be produced (series dropped)", gone)
+		}
 	}
 	for _, c := range cases {
 		arr, ok := hist[c.key]
