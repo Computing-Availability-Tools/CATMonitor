@@ -178,4 +178,3 @@ components:
         priority: Medium
       - name: fan_power
         priority: Medium
-
