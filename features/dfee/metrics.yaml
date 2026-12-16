@@ -1,4 +1,4 @@
-﻿components:
+components:
   - component: npu
     interval: 2s
     metrics:
@@ -166,7 +166,7 @@
       - name: tx_bytes_total
         priority: Medium
   - component: chassis
-    interval: 2s
+    interval: 10s
     metrics:
       - name: power
         priority: Medium
