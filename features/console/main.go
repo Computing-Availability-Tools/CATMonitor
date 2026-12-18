@@ -96,14 +96,21 @@ func main() {
 	llm := NewLLMClient(cfg.AI, logger)
 	ai = NewAIHandler(llm, store, logger)
 
+	// TrendTracker: console's own in-memory ring buffers for real-time
+	// charts. Fed by the history recorder; served via the component API
+	// (replaces the daemon's history — console is independent of the
+	// daemon's TrackedSeries, so web's series are never modified).
+	trend := NewTrendTracker(60, logger)
+
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer cancel()
 	go poller.Run(ctx)
 
 	// Full-metrics history recorder (opt-in): fetches all component snapshots
-	// on an interval, appends to daily JSONL files, auto-cleans old files.
+	// on an interval, feeds TrendTracker, appends to daily JSONL files,
+	// auto-cleans old files.
 	if cfg.History.Enabled {
-		histRecorder := NewHistoryRecorder(probe, store.reg, cfg.History, logger)
+		histRecorder := NewHistoryRecorder(probe, store.reg, cfg.History, trend, logger)
 		go histRecorder.Run(ctx)
 	}
 
@@ -129,7 +136,7 @@ func main() {
 		os.Exit(1)
 	}
 	server := &http.Server{
-		Handler:           NewServer(store, probe, cm, poller, auth, &cfg.History, ai, logger).Routes(),
+		Handler:           NewServer(store, probe, cm, poller, auth, &cfg.History, ai, trend, logger).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	errorsCh := make(chan error, 1)
