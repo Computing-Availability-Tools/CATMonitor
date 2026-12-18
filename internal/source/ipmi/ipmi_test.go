@@ -1,6 +1,7 @@
 package ipmi
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -698,5 +699,68 @@ func TestNameCachePersistenceAcrossRestart(t *testing.T) {
 	}
 	if len(second.nameCache) != len(first.nameCache) {
 		t.Errorf("name cache mismatch: first=%d second=%d", len(first.nameCache), len(second.nameCache))
+	}
+}
+
+// TestStaleNameCacheFilteredOnLoad verifies that a persisted name cache
+// written by an OLDER build (before new exclusion rules) is re-filtered at
+// load time: rail/domain temp sensors stored in the file must not survive
+// into the in-memory cache, and targeted fetch must not read them — a rule
+// upgrade takes effect on the next read, not after nameCacheTTL.
+func TestStaleNameCacheFilteredOnLoad(t *testing.T) {
+	dir := t.TempDir()
+	useful := []string{"Power", "Inlet Temp", "CPU1 Temp", "CPU1 Core Rem", "CPU1 Pwr", "MEM1 Pwr"}
+	stale := []string{
+		"CPU1 0V9_TACORE", "CPU1 TACORE Temp", "CPU1 UNCORE Temp", "CPU1 VDD Temp",
+		"CPU2 NADVDD Temp", "CPU1 NBDVDD Temp", "CPU1 VRD Temp", "CPU2 VDDQ Temp",
+	}
+	names := append(append([]string{}, useful...), stale...)
+	payload, err := json.Marshal(map[string]any{
+		"updated": time.Now().Format(time.RFC3339),
+		"names":   names,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, sensorMapFilename), payload, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	discoveryCalls := 0
+	got := map[string]int{}
+	src := &defaultSource{
+		cacheTTL: defaultCacheTTL,
+		fetchSDR: func() (string, error) {
+			discoveryCalls++
+			return readMock(t, "../../../tests/testdata/ipmitool-sdr-output.txt"), nil
+		},
+		fetchSensorGet: func(name string) (string, error) {
+			got[name]++
+			return "Sensor ID: x\nSensor Reading: 42 (+/- 0) degrees C\nStatus: ok", nil
+		},
+		cacheDir: dir,
+	}
+	sensors, err := src.SDR()
+	if err != nil {
+		t.Fatalf("SDR: %v", err)
+	}
+	if len(sensors) != len(useful) {
+		t.Fatalf("expected %d sensors served, got %d", len(useful), len(sensors))
+	}
+	if discoveryCalls != 0 {
+		t.Errorf("full discovery ran %d times; fresh persisted cache should load without it", discoveryCalls)
+	}
+	for _, name := range useful {
+		if got[name] != 1 {
+			t.Errorf("useful sensor %q: %d targeted gets, want 1", name, got[name])
+		}
+	}
+	for _, name := range stale {
+		if got[name] != 0 {
+			t.Errorf("stale rail/domain sensor %q was fetched %d times; must be filtered at load", name, got[name])
+		}
+	}
+	if len(src.nameCache) != len(useful) {
+		t.Errorf("in-memory cache = %d names, want %d (filtered)", len(src.nameCache), len(useful))
 	}
 }

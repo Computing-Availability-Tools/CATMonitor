@@ -347,7 +347,22 @@ func (s *defaultSource) loadNameCacheLocked() {
 		return
 	}
 	if time.Since(t) < nameCacheTTL && len(m.Names) > 0 {
-		s.nameCache = m.Names
+		// Re-filter persisted names against the CURRENT usefulness rules: a
+		// cache written by an older build may contain sensors that newer
+		// rules exclude (e.g. rail/domain temps). Without this filter the
+		// targeted fetch would keep reading them until the cache expires
+		// and a discovery rebuilds it — a rule upgrade must take effect on
+		// the next read, not after nameCacheTTL.
+		names := make([]string, 0, len(m.Names))
+		for _, n := range m.Names {
+			if isUsefulSensor(n) {
+				names = append(names, n)
+			}
+		}
+		if len(names) == 0 {
+			return
+		}
+		s.nameCache = names
 		s.nameCacheAt = t
 	}
 }
