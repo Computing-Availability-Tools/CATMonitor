@@ -166,13 +166,28 @@ func (s *Server) handleComponent(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, comp)
 }
 
+// knownSeries is the set of series keys the frontend's SERIES_META defines.
+// buildHistoryFromTrends only produces history entries for these keys —
+// raw per-core / auxiliary metrics are skipped (the daemon's original
+// TrackedSeries was equally selective).
+var knownSeries = map[string]bool{
+	"cpu_usage": true, "cpu_load_average": true, "cpu_temperature": true, "cpu_avg_freq": true,
+	"memory_usage": true, "memory_swap_usage": true, "memory_swap_in": true, "memory_fragmentation": true,
+	"disk_iops": true, "disk_throughput": true, "disk_read_latency": true, "disk_write_latency": true,
+	"gpu_utilization": true, "gpu_memory_usage": true, "gpu_temperature": true,
+	"npu_utilization": true, "npu_temperature": true, "npu_memory_usage": true, "npu_power_draw": true,
+	"network_throughput": true, "network_packet_count": true, "network_error_packets": true, "network_dropped_packets": true,
+	"chassis_inlet_temp": true, "chassis_outlet_temp": true, "chassis_power": true, "chassis_fan_speed": true,
+}
+
 // buildHistoryFromTrends converts TrendTracker series (key: "metric:device")
 // into CompSnapshot's history format (key: "prefix_metric@card.chip" → []float64),
 // so the frontend's existing historyToSeries pipeline works unchanged.
+// Only known series are produced; per-core numeric suffixes are skipped
+// (CPU per-core data would produce 128 lines in the "all" view).
 func buildHistoryFromTrends(component string, trends []TrendSeries) map[string][]float64 {
 	history := make(map[string][]float64)
 	for _, ts := range trends {
-		// Parse trend key: "temperature:2/0" or "usage:total" or "load_average"
 		parts := strings.SplitN(ts.Key, ":", 2)
 		metricName := parts[0]
 		var device string
@@ -180,27 +195,31 @@ func buildHistoryFromTrends(component string, trends []TrendSeries) map[string][
 			device = parts[1]
 		}
 
-		// Map metric name to the series key the frontend expects
-		// (SERIES_META keys like "npu_temperature", "disk_iops").
-		var seriesKey string
-		switch {
-		case component == "network" && metricName == "error_count":
-			// error_count splits into error/dropped by the "type" label,
-			// already distinguished in the TrendTracker key suffix.
-			if strings.Contains(device, "err") || strings.HasPrefix(device, "rx_err") || strings.HasPrefix(device, "tx_err") {
+		seriesKey := component + "_" + metricName
+
+		// Special mapping for network error/dropped packets.
+		if component == "network" && metricName == "error_count" {
+			if strings.Contains(device, "err") {
 				seriesKey = "network_error_packets"
 			} else if strings.Contains(device, "drop") {
 				seriesKey = "network_dropped_packets"
-			} else {
-				seriesKey = component + "_" + metricName
 			}
-		default:
-			seriesKey = component + "_" + metricName
 		}
 
-		// Build the @device suffix: NPU "2/0" → "2.0"; others use raw value.
+		// Skip unknown series (not in the frontend's SERIES_META).
+		if !knownSeries[seriesKey] {
+			continue
+		}
+
+		// Skip per-core CPU entries ("usage:0" → "usage:127"): they would
+		// produce 128 lines. Keep only the aggregate (device="total" or "").
+		// NPU card/chip ("2/0") and disk/network device names are kept.
 		var suffix string
 		if device != "" && device != "total" {
+			// Pure numeric suffixes without "/" are per-core CPU — skip.
+			if component == "cpu" && !strings.Contains(device, "/") {
+				continue
+			}
 			suffix = strings.ReplaceAll(device, "/", ".")
 		}
 
@@ -209,7 +228,6 @@ func buildHistoryFromTrends(component string, trends []TrendSeries) map[string][
 			key = seriesKey + "@" + suffix
 		}
 
-		// Extract values in chronological order.
 		if len(ts.Points) == 0 {
 			continue
 		}
