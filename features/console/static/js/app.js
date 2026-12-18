@@ -919,6 +919,7 @@ const app = (() => {
 
       const groups = new Map();
       for (const s of series) {
+        if (!SERIES_META[s.baseKey]) continue; // skip unknown series (raw metrics noise)
         if (!groups.has(s.baseKey)) groups.set(s.baseKey, []);
         groups.get(s.baseKey).push(s);
       }
@@ -1096,6 +1097,7 @@ const app = (() => {
       // per-component chart order (history keys arrive alphabetically).
       const groups = new Map();
       for (const s of series) {
+        if (!SERIES_META[s.baseKey]) continue; // skip unknown series (raw metrics noise)
         if (!groups.has(s.baseKey)) groups.set(s.baseKey, []);
         groups.get(s.baseKey).push(s);
       }
