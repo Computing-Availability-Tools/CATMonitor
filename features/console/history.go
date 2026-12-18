@@ -35,12 +35,11 @@ type HistoryRecorder struct {
 }
 
 // NewHistoryRecorder builds the recorder; the caller starts it via Run(ctx).
+// Retention defaults are preset by DefaultConfig (3 days; "0d" in the yaml
+// keeps history files forever and disables cleanup).
 func NewHistoryRecorder(probe Probe, reg *Registry, cfg HistoryConfig, trend *TrendTracker, logger *slog.Logger) *HistoryRecorder {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 15 * time.Second
-	}
-	if cfg.Retention <= 0 {
-		cfg.Retention = 72 * time.Hour // default: 3 days
 	}
 	if cfg.Dir == "" {
 		cfg.Dir = "/var/lib/catmonitor-console/history"
@@ -204,8 +203,12 @@ func (r *HistoryRecorder) appendSnapshot(nodeName string, snap *snapshot.CompSna
 
 // Cleanup removes history files older than the configured retention.
 // Walks each node directory (dir/<node>/metrics-YYYYMMDD-component.jsonl).
+// Retention 0 ("0d") keeps files forever — cleanup is skipped entirely.
 func (r *HistoryRecorder) Cleanup() {
-	cutoff := time.Now().Add(-r.cfg.Retention).Format("20060102")
+	if r.cfg.Retention <= 0 {
+		return
+	}
+	cutoff := time.Now().Add(-r.cfg.Retention.Duration()).Format("20060102")
 	var removed int
 
 	// Iterate node directories

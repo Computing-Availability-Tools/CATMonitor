@@ -17,6 +17,15 @@ poll:
 # 数据目录(告警事件 JSONL: events.jsonl)
 data_dir: /var/lib/catmonitor-console
 
+# 全量指标历史记录器(opt-in,默认关闭)。实时趋势图(TrendTracker)由它喂入,
+# 不开启则 console 图表无趋势线——按需开启。缺省 interval 15s;
+# retention 仅支持天单位("3d" 风格,"0d" 永久保留并停用清理),缺省 3d;
+# dir 缺省 /var/lib/catmonitor-console/history。
+history:
+  enabled: true
+  interval: 15s
+  retention: 3d
+
 # 阈值告警
 alert:
   health_threshold: 60  # 健康分低于此值触发 node_critical(Grade Critical 边界)

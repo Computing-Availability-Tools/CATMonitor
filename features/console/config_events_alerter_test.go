@@ -42,6 +42,41 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.Alert.HealthThreshold != 60 {
 		t.Errorf("HealthThreshold = %d, want 60", cfg.Alert.HealthThreshold)
 	}
+	// History stays opt-in; its interval/retention defaults are preset so a
+	// minimal section only needs enabled: true.
+	if cfg.History.Enabled {
+		t.Error("History must default to disabled")
+	}
+	if cfg.History.Interval != 15*time.Second {
+		t.Errorf("History.Interval = %s, want 15s", cfg.History.Interval)
+	}
+	if cfg.History.Retention != 3 || cfg.History.Retention.Duration() != 72*time.Hour {
+		t.Errorf("History.Retention = %v, want 3 days", cfg.History.Retention)
+	}
+}
+
+// history.retention is day-unit only ("3d" style), mirroring the daemon's
+// max_file_age contract: sub-day precision never applied anyway (cleanup
+// compares the date embedded in file names), and legacy hour-style values
+// are rejected with a migration hint.
+func TestHistoryRetentionDayUnitOnly(t *testing.T) {
+	cfg, err := LoadConfig(writeTempFile(t, "history:\n  enabled: true\n  retention: 7d\n"))
+	if err != nil {
+		t.Fatalf("retention 7d must be accepted: %v", err)
+	}
+	if cfg.History.Retention != 7 || cfg.History.Retention.Duration() != 168*time.Hour {
+		t.Errorf("retention 7d = %v, want 7 days", cfg.History.Retention)
+	}
+
+	if _, err := LoadConfig(writeTempFile(t, "history:\n  enabled: true\n  retention: 72h\n")); err == nil {
+		t.Error("retention 72h must be rejected")
+	} else if !strings.Contains(err.Error(), "3d") || !strings.Contains(err.Error(), "72h") {
+		t.Errorf("error must hint the day-unit form and the legacy value, got: %v", err)
+	}
+
+	if _, err := LoadConfig(writeTempFile(t, "history:\n  enabled: true\n  retention: 0d\n")); err != nil {
+		t.Fatalf("retention 0d (keep forever) must be accepted: %v", err)
+	}
 }
 
 // Node addresses without a port get the exporter port appended; per-node

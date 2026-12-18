@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Computing-Availability-Tools/CATMonitor/internal/config"
 	"gopkg.in/yaml.v3"
 )
 
@@ -95,10 +96,10 @@ type AuthConfig struct {
 
 // HistoryConfig controls the full-metrics historical recorder.
 type HistoryConfig struct {
-	Enabled   bool          `yaml:"enabled" json:"enabled"`
-	Interval  time.Duration `yaml:"interval" json:"interval"`
-	Retention time.Duration `yaml:"retention" json:"retention"`
-	Dir       string        `yaml:"dir" json:"dir"`
+	Enabled   bool                 `yaml:"enabled" json:"enabled"`
+	Interval  time.Duration        `yaml:"interval" json:"interval"`
+	Retention config.RetentionDays `yaml:"retention" json:"retention"`
+	Dir       string               `yaml:"dir" json:"dir"`
 }
 
 // ConsoleConfig mirrors configs/console.yaml.
@@ -123,6 +124,10 @@ func DefaultConfig() ConsoleConfig {
 		Poll:    PollConfig{Interval: defaultInterval, Timeout: defaultTimeout, OfflineAfter: defaultOfflineAfter, MaxConcurrency: defaultMaxConcurrency},
 		DataDir: defaultDataDir,
 		Alert:   AlertConfig{HealthThreshold: defaultThreshold},
+		// History stays opt-in (enabled=false when the yaml omits the
+		// section); the day-unit retention and interval defaults are preset
+		// so a minimal history section only needs `enabled: true`.
+		History: HistoryConfig{Interval: 15 * time.Second, Retention: 3},
 		Nodes:   nil,
 	}
 }

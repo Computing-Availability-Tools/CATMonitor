@@ -39,11 +39,12 @@ type StorageConfig struct {
 	Rotation   string        `yaml:"rotation"`
 }
 
-// RetentionDays is a storage retention length in whole days. The YAML value
+// RetentionDays is a retention length in whole days, shared by the daemon
+// (storage.max_file_age) and the console (history.retention). The YAML value
 // must use the day unit only ("3d"); "0d" keeps files forever. Sub-day
-// precision is rejected on purpose: the retention cleanup ages a file from
-// the date embedded in its name and only runs on calendar-day rollover (or
-// at daemon start), so anything finer than a day would silently round up
+// precision is rejected on purpose: both users age files from the date
+// embedded in the file name and run cleanup on calendar-day rollover or
+// periodic sweeps, so anything finer than a day would silently round up
 // anyway.
 type RetentionDays int
 
@@ -52,13 +53,18 @@ func (d RetentionDays) Duration() time.Duration {
 	return time.Duration(d) * 24 * time.Hour
 }
 
-// UnmarshalYAML enforces the day-suffixed form ("3d"): the value must be a scalar whose
-// digits are suffixed with a single "d". Legacy hour-style values such as
-// "168h" are rejected with a migration hint.
+// String renders the day form ("3d") for logs and errors.
+func (d RetentionDays) String() string {
+	return strconv.Itoa(int(d)) + "d"
+}
+
+// UnmarshalYAML enforces the day-suffixed form ("3d"): the value must be a
+// scalar whose digits are suffixed with a single "d". Legacy hour-style
+// values such as "168h" are rejected with a migration hint.
 func (d *RetentionDays) UnmarshalYAML(node *yaml.Node) error {
 	n, ok := parseDays(node.Value)
 	if !ok {
-		return fmt.Errorf("max_file_age %q 仅支持天单位, 格式如 \"3d\" (\"0d\" 永久保留; 旧的时长写法如 \"168h\" 需改为 \"7d\")", node.Value)
+		return fmt.Errorf("retention %q 仅支持天单位, 格式如 \"3d\" (\"0d\" 永久保留; 旧的时长写法如 \"168h\" 需改为 \"7d\")", node.Value)
 	}
 	*d = RetentionDays(n)
 	return nil
