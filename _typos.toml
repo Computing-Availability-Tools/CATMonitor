@@ -23,6 +23,10 @@ extend-ignore-identifiers-re = [
     ".*uncorrect.*",
     ".*Uncorrect.*",
     ".*bandwith.*",
+    # Domain terms: monitoring/operations vocabulary, not typos.
+    ".*console.*", ".*Console.*",
+    ".*daemon.*", ".*Daemon.*",
+    ".*webhook.*",
 ]
 
 [default.extend-identifiers]

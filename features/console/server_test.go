@@ -27,7 +27,7 @@ func TestServerAPI(t *testing.T) {
 		store.RecordFailure("node-b")
 	}
 
-	srv := httptest.NewServer(NewServer(store, NewHTTPSnapshotProbe(2*time.Second), nil, nil, nil, nil, nil, discardLogger()).Routes())
+	srv := httptest.NewServer(NewServer(store, NewHTTPSnapshotProbe(2*time.Second), nil, nil, nil, nil, nil, nil, discardLogger()).Routes())
 	t.Cleanup(srv.Close)
 	client := &http.Client{Timeout: 2 * time.Second}
 
@@ -171,7 +171,7 @@ func TestServerAPI(t *testing.T) {
 	}
 
 	// Empty events list marshals as [] not null.
-	empty := httptest.NewServer(NewServer(newEmptyStore(t), nil, nil, nil, nil, nil, nil, discardLogger()).Routes())
+	empty := httptest.NewServer(NewServer(newEmptyStore(t), nil, nil, nil, nil, nil, nil, nil, discardLogger()).Routes())
 	t.Cleanup(empty.Close)
 	var none struct{ Events []Event }
 	fetchJSON(t, client, empty.URL+"/api/v1/events", &none)

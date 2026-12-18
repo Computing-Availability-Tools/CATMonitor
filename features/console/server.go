@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -32,12 +33,13 @@ type Server struct {
 	auth    *AuthManager
 	history *HistoryConfig
 	ai      *AIHandler
+	trend   *TrendTracker
 	logger  *slog.Logger
 }
 
 // NewServer builds the console server.
-func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, histCfg *HistoryConfig, ai *AIHandler, logger *slog.Logger) *Server {
-	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, history: histCfg, ai: ai, logger: logger}
+func NewServer(store *FleetStore, probe Probe, cm *ConfigManager, poller *Poller, auth *AuthManager, histCfg *HistoryConfig, ai *AIHandler, trend *TrendTracker, logger *slog.Logger) *Server {
+	return &Server{store: store, probe: probe, config: cm, poller: poller, auth: auth, history: histCfg, ai: ai, trend: trend, logger: logger}
 }
 
 // Routes wires the embedded static UI and the JSON API.
@@ -154,7 +156,70 @@ func (s *Server) handleComponent(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "node fetch failed"})
 		return
 	}
+	// Replace the daemon's history (ring buffers from TrackedSeries) with
+	// console's own TrendTracker data. This makes console completely
+	// independent of the daemon's tracked-series definitions — web's
+	// series are never modified.
+	if s.trend != nil {
+		comp.History = buildHistoryFromTrends(component, s.trend.Query(name, component))
+	}
 	writeJSON(w, http.StatusOK, comp)
+}
+
+// buildHistoryFromTrends converts TrendTracker series (key: "metric:device")
+// into CompSnapshot's history format (key: "prefix_metric@card.chip" → []float64),
+// so the frontend's existing historyToSeries pipeline works unchanged.
+func buildHistoryFromTrends(component string, trends []TrendSeries) map[string][]float64 {
+	history := make(map[string][]float64)
+	for _, ts := range trends {
+		// Parse trend key: "temperature:2/0" or "usage:total" or "load_average"
+		parts := strings.SplitN(ts.Key, ":", 2)
+		metricName := parts[0]
+		var device string
+		if len(parts) > 1 {
+			device = parts[1]
+		}
+
+		// Map metric name to the series key the frontend expects
+		// (SERIES_META keys like "npu_temperature", "disk_iops").
+		var seriesKey string
+		switch {
+		case component == "network" && metricName == "error_count":
+			// error_count splits into error/dropped by the "type" label,
+			// already distinguished in the TrendTracker key suffix.
+			if strings.Contains(device, "err") || strings.HasPrefix(device, "rx_err") || strings.HasPrefix(device, "tx_err") {
+				seriesKey = "network_error_packets"
+			} else if strings.Contains(device, "drop") {
+				seriesKey = "network_dropped_packets"
+			} else {
+				seriesKey = component + "_" + metricName
+			}
+		default:
+			seriesKey = component + "_" + metricName
+		}
+
+		// Build the @device suffix: NPU "2/0" → "2.0"; others use raw value.
+		var suffix string
+		if device != "" && device != "total" {
+			suffix = strings.ReplaceAll(device, "/", ".")
+		}
+
+		key := seriesKey
+		if suffix != "" {
+			key = seriesKey + "@" + suffix
+		}
+
+		// Extract values in chronological order.
+		if len(ts.Points) == 0 {
+			continue
+		}
+		values := make([]float64, len(ts.Points))
+		for i, p := range ts.Points {
+			values[i] = p.V
+		}
+		history[key] = values
+	}
+	return history
 }
 
 func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {

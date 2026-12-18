@@ -20,19 +20,22 @@ var defaultHistoryComponents = []string{"cpu", "memory", "disk", "gpu", "npu", "
 
 // HistoryRecorder periodically fetches ALL component snapshots for every
 // online node and appends them as compact JSONL lines to daily files.
+// It also feeds the TrendTracker (in-memory ring buffers for real-time
+// charts, independent of the daemon's TrackedSeries).
 // Auto-cleanup removes files older than the configured retention.
 type HistoryRecorder struct {
 	probe  Probe
 	reg    *Registry
 	cfg    HistoryConfig
 	logger *slog.Logger
+	trend  *TrendTracker
 	mu     sync.Mutex // serializes file writes
 	// Components is the list of components to record (all by default).
 	Components []string
 }
 
 // NewHistoryRecorder builds the recorder; the caller starts it via Run(ctx).
-func NewHistoryRecorder(probe Probe, reg *Registry, cfg HistoryConfig, logger *slog.Logger) *HistoryRecorder {
+func NewHistoryRecorder(probe Probe, reg *Registry, cfg HistoryConfig, trend *TrendTracker, logger *slog.Logger) *HistoryRecorder {
 	if cfg.Interval <= 0 {
 		cfg.Interval = 15 * time.Second
 	}
@@ -50,6 +53,7 @@ func NewHistoryRecorder(probe Probe, reg *Registry, cfg HistoryConfig, logger *s
 		reg:        reg,
 		cfg:        cfg,
 		logger:     logger,
+		trend:      trend,
 		Components: defaultHistoryComponents,
 	}
 }
@@ -89,6 +93,8 @@ func (r *HistoryRecorder) Run(ctx context.Context) {
 }
 
 // recordAll fetches and records all component snapshots for all online nodes.
+// Each fetch feeds both the TrendTracker (in-memory, real-time charts) and
+// the daily history files.
 func (r *HistoryRecorder) recordAll(ctx context.Context) {
 	for _, v := range r.reg.Views() {
 		if v.Status != StatusOnline {
@@ -99,6 +105,15 @@ func (r *HistoryRecorder) recordAll(ctx context.Context) {
 			if err != nil {
 				continue // silently skip: component may not exist on this node
 			}
+			// Feed the TrendTracker (real-time charts use these ring buffers).
+			if r.trend != nil && snap != nil && len(snap.Metrics) > 0 {
+				raw := make([]RawMetric, len(snap.Metrics))
+				for i, m := range snap.Metrics {
+					raw[i] = RawMetric{Name: m.Name, Value: m.Value, Labels: m.Labels}
+				}
+				r.trend.Record(v.Name, comp, raw)
+			}
+			// Write to history files.
 			r.appendSnapshot(v.Name, snap)
 		}
 	}
