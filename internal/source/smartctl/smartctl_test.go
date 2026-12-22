@@ -2,6 +2,10 @@ package smartctl
 
 import (
 	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 )
@@ -13,6 +17,82 @@ func readMock(t *testing.T, path string) string {
 		t.Fatalf("failed to read %s: %v", path, err)
 	}
 	return string(data)
+}
+
+// classifyOutput must pass stdout through when the exit code is smartctl's
+// way of reporting a FAILED disk (exit bit 3, value 8), and keep it an
+// error otherwise (command missing, device open failure, timeout kill) —
+// those go to the negative cache, not to the parser.
+func TestClassifyOutput(t *testing.T) {
+	exitErr := &exec.ExitError{}
+	cases := []struct {
+		name    string
+		out     string
+		err     error
+		wantOut bool // stdout expected to be passed through
+		wantErr bool
+	}{
+		{"ata failed exit 8", "SMART overall-health self-assessment test result: FAILED!\n", exitErr, true, false},
+		{"ata passed exit 8", "SMART overall-health self-assessment test result: PASSED\n", exitErr, true, false},
+		{"nvme verdict", "SMART Health Status: CRITICAL\n", exitErr, true, false},
+		{"happy path", "SMART overall-health self-assessment test result: PASSED\n", nil, true, false},
+		{"open device failure message has no verdict", "smartctl: open device /dev/sda failed: No such file or directory\n", exitErr, false, true},
+		{"empty stdout with exit code", "", exitErr, false, true},
+		{"binary missing", "", exec.ErrNotFound, false, true},
+	}
+	for _, tc := range cases {
+		out, err := classifyOutput([]byte(tc.out), tc.err)
+		if tc.wantOut && out != tc.out {
+			t.Errorf("%s: stdout = %q, want passthrough of %q", tc.name, out, tc.out)
+		}
+		if !tc.wantOut && out != "" {
+			t.Errorf("%s: stdout = %q, want empty", tc.name, out)
+		}
+		if tc.wantErr && err == nil {
+			t.Errorf("%s: expected error to be preserved", tc.name)
+		}
+		if !tc.wantErr && err != nil {
+			t.Errorf("%s: unexpected error: %v", tc.name, err)
+		}
+	}
+}
+
+// End-to-end over the REAL exec path: a fake smartctl on PATH prints a
+// FAILED verdict and exits 8 — realFetch must hand the output to the
+// parser (smart_status=0 territory), while an open-device error without a
+// verdict line must stay an error (negative cache).
+func TestRealFetchFailedDiskVerdict(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("fake smartctl shell script requires linux")
+	}
+	dir := t.TempDir()
+
+	writeScript := func(name, body string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// smartctl semantics: FAILED disk -> verdict on stdout + exit code 8.
+	writeScript("smartctl", "#!/bin/sh\necho 'SMART overall-health self-assessment test result: FAILED!'\nexit 8\n")
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	out, err := realFetch("sda")
+	if err != nil {
+		t.Fatalf("FAILED verdict must pass through, got error: %v", err)
+	}
+	if !strings.Contains(out, "FAILED") {
+		t.Fatalf("expected FAILED verdict in output, got %q", out)
+	}
+
+	// No verdict line -> real failure -> error preserved.
+	writeScript("smartctl", "#!/bin/sh\necho 'smartctl: open device /dev/sdb failed: Permission denied'\nexit 2\n")
+	out, err = realFetch("sdb")
+	if err == nil || out != "" {
+		t.Fatalf("open-device failure must stay an error with empty output, got out=%q err=%v", out, err)
+	}
 }
 
 func TestHealthMockInject(t *testing.T) {

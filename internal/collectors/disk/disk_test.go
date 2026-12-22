@@ -339,6 +339,25 @@ func TestParseSmartOutput(t *testing.T) {
 	}
 }
 
+// A FAILED health assessment must parse to smart_status=0 with the FAILED
+// label — the value the health score's smart rule (50% of the disk budget)
+// fires on. This is the output smartctl produces on a failing disk, carried
+// on stdout alongside a non-zero exit code.
+func TestParseSmartOutputFailed(t *testing.T) {
+	now := time.Now()
+	metrics := parseSmartOutput("sda", "SMART overall-health self-assessment test result: FAILED!\n", now)
+	if len(metrics) != 1 {
+		t.Fatalf("expected only smart_status for a FAILED verdict, got %d metrics", len(metrics))
+	}
+	m := metrics[0]
+	if m.Name != "smart_status" || m.Value != 0 {
+		t.Fatalf("expected smart_status=0, got %s=%.0f", m.Name, m.Value)
+	}
+	if m.Labels["status"] != "FAILED" || m.Labels["device"] != "sda" {
+		t.Fatalf("expected status=FAILED device=sda labels, got %+v", m.Labels)
+	}
+}
+
 func TestCollectorInterface(t *testing.T) {
 	c := New()
 	if c.Name() != "disk" {
