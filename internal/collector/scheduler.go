@@ -93,6 +93,14 @@ func (s *Scheduler) Start(ctx context.Context, configs map[string]CollectorConfi
 			s.logger.Info("collector disabled by config", "collector", c.Name())
 			continue
 		}
+		if cfg.Interval <= 0 {
+			// Defense in depth: NewTicker panics on a non-positive
+			// interval. Sources: a partial YAML entry that bypassed the
+			// config merge, or direct API use of the scheduler.
+			cfg.Interval = c.DefaultInterval()
+			s.logger.Warn("collector interval invalid; fell back to default",
+				"collector", c.Name(), "interval", cfg.Interval)
+		}
 
 		s.wg.Add(1)
 		go s.runCollector(ctx, c, cfg.Interval)

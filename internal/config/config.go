@@ -218,8 +218,52 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config file %s: %w", path, err)
 	}
+	mergeCollectorEntryDefaults(cfg, data)
 	if err := stress.ValidateConfig(cfg.Stress); err != nil {
 		return nil, fmt.Errorf("invalid stress configuration: %w", err)
 	}
 	return cfg, nil
+}
+
+// mergeCollectorEntryDefaults repairs the collectors map after unmarshal.
+// yaml.v3 REPLACES map entries wholesale instead of merging them
+// field-by-field: a YAML entry setting only one field (`cpu: {enabled:
+// true}`) silently drops the other default — interval becomes 0 (time
+// .NewTicker panics) or enabled becomes false (collector silently
+// disabled). For every entry the YAML actually provides, omitted fields
+// are backfilled from Default()'s entries. An explicit `enabled: false`
+// keeps disabling (the presence probe distinguishes omitted from false);
+// an interval <= 0 is always invalid and backfilled too. Entries absent
+// from the YAML keep their Default() values untouched.
+func mergeCollectorEntryDefaults(cfg *Config, data []byte) {
+	var probe struct {
+		Collectors map[string]struct {
+			Enabled  *bool          `yaml:"enabled"`
+			Interval *time.Duration `yaml:"interval"`
+		} `yaml:"collectors"`
+	}
+	if err := yaml.Unmarshal(data, &probe); err != nil {
+		return // malformed yaml is reported by the main unmarshal
+	}
+	if len(probe.Collectors) == 0 {
+		return // no collectors section: every entry keeps its Default()
+	}
+	defs := Default()
+	for name, entry := range cfg.Collectors {
+		def, known := defs.Collectors[name]
+		if !known {
+			continue // unknown collector name: nothing to backfill from
+		}
+		p, provided := probe.Collectors[name]
+		if !provided {
+			continue // entry came from Default(), not the yaml: already complete
+		}
+		if p.Enabled == nil {
+			entry.Enabled = def.Enabled
+		}
+		if entry.Interval <= 0 {
+			entry.Interval = def.Interval
+		}
+		cfg.Collectors[name] = entry
+	}
 }
