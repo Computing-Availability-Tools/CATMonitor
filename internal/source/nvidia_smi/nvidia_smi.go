@@ -62,6 +62,11 @@ func Default() Source { return defaultSrc }
 
 func SetMock(out string) { defaultSrc.fetch = func() (string, error) { return out, nil } }
 
+// SetFetcher swaps the underlying fetch for tests (e.g. to inject errors of
+// both classes: *exec.Error for a missing binary, *exec.ExitError for a
+// binary that ran and failed).
+func SetFetcher(f fetcher) { defaultSrc.fetch = f }
+
 func ResetFetcher() { defaultSrc.fetch = realFetch }
 
 func (s *defaultSource) Available() bool {

@@ -11,7 +11,7 @@ import (
 	"github.com/Computing-Availability-Tools/CATMonitor/internal/collector"
 )
 
-func (c *NPUCollector) ensureDevices() { c.devicesReady = true }
+func (c *NPUCollector) ensureDevices() error { c.devicesReady = true; return nil }
 
 func (c *NPUCollector) collectStatic(now time.Time) ([]collector.Metric, error) {
 	return nil, nil

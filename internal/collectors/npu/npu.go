@@ -86,6 +86,7 @@ type NPUCollector struct {
 	mu              sync.Mutex
 	devices         []npuDevice // populated at startup from CardList + DeviceNumInCard
 	devicesReady    bool
+	devicesErr      error             // latched when the DCMI layer is up but enumeration fails
 	prevEcc         map[string]uint64 // key "card:chip:type:kind" → cumulative count for delta
 	staticCollected bool              // topo, npu_num, driver_version, chip_type, comm_topo
 }
@@ -111,8 +112,13 @@ func (c *NPUCollector) Collect() ([]collector.Metric, error) {
 	now := time.Now()
 	var allMetrics []collector.Metric
 
-	// Ensure device list is populated.
-	c.ensureDevices()
+	// Ensure device list is populated. A non-nil error means the DCMI
+	// layer is compiled in but cannot reach the driver (no Ascend
+	// hardware / driver down): surface it so the scheduler's run status
+	// reports error instead of the misleading empty.
+	if err := c.ensureDevices(); err != nil {
+		return nil, err
+	}
 
 	// Phase 1: global/static metrics (once). Skip when no devices to avoid
 	// emitting npu_num=0 which would falsely trigger accelerated server type.

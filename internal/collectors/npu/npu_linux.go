@@ -3,6 +3,7 @@
 package npu
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
 	"time"
@@ -74,19 +75,29 @@ const (
 // logic-id→phy-id translation; when that API is unavailable or fails, we
 // fall back to the enumeration index, which matches physical ids on hosts
 // whose cards are numbered consecutively from 0 (e.g. 8-card trainers).
-func (c *NPUCollector) ensureDevices() {
+func (c *NPUCollector) ensureDevices() error {
 	if c.devicesReady {
-		return
+		return c.devicesErr
 	}
 	c.devicesReady = true
 	src := dcmi.Default()
 	if !src.Available() {
-		return
+		return nil // built without the dcmi tag: no Ascend support (empty)
 	}
-	src.Init()
+	if err := src.Init(); err != nil {
+		// The DCMI binding is compiled in but cannot talk to the driver:
+		// either no Ascend hardware is present (wrong image for this host)
+		// or the driver is down. Loud either way — an operator running an
+		// NPU-capable build expects NPU data.
+		c.devicesErr = fmt.Errorf("dcmi init failed: %w", err)
+		return c.devicesErr
+	}
 	_, cards, err := src.CardList()
 	if err != nil {
-		return
+		// Driver initialized but card enumeration failed: hardware exists
+		// but is unreachable — an error, not the expected empty state.
+		c.devicesErr = fmt.Errorf("dcmi card enumeration failed: %w", err)
+		return c.devicesErr
 	}
 	for _, cardID := range cards {
 		devMax, _, _, err := src.DeviceIDInCard(cardID)
@@ -101,6 +112,7 @@ func (c *NPUCollector) ensureDevices() {
 			c.devices = append(c.devices, npuDevice{cardID: cardID, devID: d, phyID: phyID})
 		}
 	}
+	return nil
 }
 
 // collectStatic collects global/static metrics once: npu_num, comm_topo,

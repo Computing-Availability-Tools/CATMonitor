@@ -3,7 +3,9 @@
 package npu
 
 import (
+	"errors"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -148,7 +150,7 @@ func findMetric(metrics []collector.Metric, name string) *collector.Metric {
 func TestCollectDevice(t *testing.T) {
 	useTestdata(t)
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	now := time.Now()
 
 	metrics := c.collectDevice(npuDevice{cardID: 0, devID: 0}, now)
@@ -238,7 +240,7 @@ func TestCollectDevice(t *testing.T) {
 func TestCollectEccDelta(t *testing.T) {
 	useTestdata(t)
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	now := time.Now()
 
 	// First call: prev=0, delta=0.
@@ -405,7 +407,7 @@ func TestCollectErrorCodeList(t *testing.T) {
 	defer dcmi.SetProvider(nil)
 
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	metrics := c.collectDevice(npuDevice{cardID: 0, devID: 0}, time.Now())
 
 	m := findMetric(metrics, "error_code")
@@ -433,7 +435,7 @@ func TestCollectCardDrop(t *testing.T) {
 	defer dcmi.SetProvider(nil)
 
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	metrics := c.collectDevice(npuDevice{cardID: 0, devID: 0}, time.Now())
 
 	m := findMetric(metrics, "card_drop")
@@ -457,7 +459,7 @@ func TestCollectCardDropHealthy(t *testing.T) {
 	defer dcmi.SetProvider(nil)
 
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	metrics := c.collectDevice(npuDevice{cardID: 0, devID: 0}, time.Now())
 
 	m := findMetric(metrics, "card_drop")
@@ -504,7 +506,7 @@ func TestEnsureDevicesPhyIDFromAPI(t *testing.T) {
 	t.Cleanup(func() { dcmi.SetProvider(nil) })
 
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	if len(c.devices) != 2 {
 		t.Fatalf("expected 2 devices, got %d", len(c.devices))
 	}
@@ -528,7 +530,7 @@ func TestEnsureDevicesPhyIDFallback(t *testing.T) {
 	t.Cleanup(func() { dcmi.SetProvider(nil) })
 
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	if len(c.devices) != 8 {
 		t.Fatalf("expected 8 devices, got %d", len(c.devices))
 	}
@@ -553,7 +555,7 @@ func TestEnsureDevicesPhyIDMultiChip(t *testing.T) {
 	t.Cleanup(func() { dcmi.SetProvider(nil) })
 
 	c := New()
-	c.ensureDevices()
+	_ = c.ensureDevices()
 	if len(c.devices) != 2 {
 		t.Fatalf("expected 2 devices, got %d", len(c.devices))
 	}
@@ -562,5 +564,40 @@ func TestEnsureDevicesPhyIDMultiChip(t *testing.T) {
 		if d.phyID != want[i] {
 			t.Errorf("chip %d: expected phyID=%d, got %d", i, want[i], d.phyID)
 		}
+	}
+}
+
+// A DCMI layer that initializes but cannot enumerate cards (driver half
+// broken) must surface as an error, not the "no hardware" empty state.
+type cardListFailProvider struct{ *dcmi.MockProvider }
+
+func (cardListFailProvider) CardList() (int, []int, error) {
+	return 0, nil, errors.New("dcmi_get_card_list failed")
+}
+
+func TestCollectCardListFailureIsError(t *testing.T) {
+	dcmi.SetProvider(cardListFailProvider{&dcmi.MockProvider{}})
+	t.Cleanup(func() { dcmi.SetProvider(nil) })
+
+	c := New()
+	if _, err := c.Collect(); err == nil {
+		t.Fatal("card-enumeration failure must be an error (hardware exists but unreachable)")
+	} else if !strings.Contains(err.Error(), "card enumeration failed") {
+		t.Errorf("error should name the failing phase, got: %v", err)
+	}
+}
+
+// The enumeration error latches (devicesReady): a broken driver keeps
+// reporting error on every cycle instead of silently flipping to empty.
+func TestCollectEnumerationErrorLatches(t *testing.T) {
+	dcmi.SetProvider(cardListFailProvider{&dcmi.MockProvider{}})
+	t.Cleanup(func() { dcmi.SetProvider(nil) })
+
+	c := New()
+	if _, err := c.Collect(); err == nil {
+		t.Fatal("first Collect must error")
+	}
+	if _, err := c.Collect(); err == nil {
+		t.Fatal("second Collect must keep reporting the latched error")
 	}
 }

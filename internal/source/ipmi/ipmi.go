@@ -19,6 +19,7 @@ package ipmi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -87,6 +88,7 @@ type defaultSource struct {
 	mu             sync.Mutex
 	cached         []Sensor
 	cachedAt       time.Time
+	cachedErr      error // last fetch failure when there is no value to serve
 	cacheTTL       time.Duration
 	fetchSDR       sdrFetcher
 	fetchSensorGet sensorGetFetcher
@@ -156,6 +158,7 @@ func (s *defaultSource) resetLocked() {
 	s.gen++
 	s.cached = nil
 	s.cachedAt = time.Time{}
+	s.cachedErr = nil
 	s.nameCache = nil
 	s.nameCacheAt = time.Time{}
 	s.diskLoaded = false
@@ -189,11 +192,12 @@ func (s *defaultSource) SDR() ([]Sensor, error) {
 	}
 	if !s.cachedAt.IsZero() {
 		if time.Since(s.cachedAt) < s.cacheTTL {
-			sensors := s.cached
+			sensors, err := s.cached, s.cachedErr
 			s.mu.Unlock()
-			return sensors, nil
+			return sensors, err
 		}
-		// Expired (SWR): serve the stale value now; one background refresh.
+		// Expired (SWR): serve the stale value (or the last error) now;
+		// one background refresh.
 		if !s.inflight {
 			s.inflight = true
 			gen := s.gen
@@ -201,6 +205,9 @@ func (s *defaultSource) SDR() ([]Sensor, error) {
 			go s.refresh(gen)
 		} else {
 			s.mu.Unlock()
+		}
+		if s.cachedErr != nil {
+			return nil, s.cachedErr
 		}
 		return s.cached, nil
 	}
@@ -211,9 +218,9 @@ func (s *defaultSource) SDR() ([]Sensor, error) {
 		s.mu.Unlock()
 		<-ch
 		s.mu.Lock()
-		sensors := s.cached
+		sensors, err := s.cached, s.cachedErr
 		s.mu.Unlock()
-		return sensors, nil
+		return sensors, err
 	}
 	s.inflight = true
 	ch := make(chan struct{})
@@ -221,32 +228,37 @@ func (s *defaultSource) SDR() ([]Sensor, error) {
 	gen := s.gen
 	s.mu.Unlock()
 
-	sensors := s.fetchFresh()
+	sensors, err := s.fetchFresh()
 
 	s.mu.Lock()
 	if gen == s.gen {
-		s.cached = sensors // nil on total failure: cached for one TTL
+		s.cached = sensors
+		s.cachedErr = err // nil on success and on tool-missing (empty)
 		s.cachedAt = time.Now()
 		s.inflight = false
 		s.coldDone = nil
 	}
 	close(ch) // always release cold-start waiters
 	s.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
 	return sensors, nil
 }
 
 // refresh performs one background SWR refresh. At most one refresh runs at
-// a time (guarded by s.inflight). A failed refresh keeps the stale value;
-// the next expired read retries.
+// a time (guarded by s.inflight). A failed refresh keeps the stale value
+// (or the last error) for the next expired read to retry.
 func (s *defaultSource) refresh(gen uint64) {
-	sensors := s.fetchFresh()
+	sensors, err := s.fetchFresh()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if gen != s.gen {
 		return // source was reset mid-flight: discard the write
 	}
-	if sensors != nil {
+	if err == nil {
 		s.cached = sensors
+		s.cachedErr = nil
 		s.cachedAt = time.Now()
 	}
 	s.inflight = false
@@ -258,7 +270,13 @@ func (s *defaultSource) refresh(gen uint64) {
 // Discovery refreshes and persists the name cache. Callers must NOT hold
 // s.mu; the lock is taken only to read/write shared fields, never across
 // exec or file I/O.
-func (s *defaultSource) fetchFresh() []Sensor {
+//
+// Error semantics for the scheduler's run status: a MISSING ipmitool
+// binary (exec.Error from LookPath) means the machine has no BMC — the
+// expected empty state — and returns (nil, nil). Any other failure (the
+// tool ran and failed, timed out, or was killed) is "BMC exists but is
+// unreachable" and returns the error so callers report error, not empty.
+func (s *defaultSource) fetchFresh() ([]Sensor, error) {
 	s.mu.Lock()
 	names := append([]string(nil), s.nameCache...)
 	namesValid := !s.nameCacheAt.IsZero() && time.Since(s.nameCacheAt) < nameCacheTTL && len(names) > 0
@@ -275,14 +293,18 @@ func (s *defaultSource) fetchFresh() []Sensor {
 			sensors = append(sensors, parseSensorGet(name, out))
 		}
 		if len(sensors) > 0 {
-			return sensors
+			return sensors, nil
 		}
 		// Every get failed (BMC reset? renamed sensors?) → full discovery.
 	}
 
 	out, err := full()
 	if err != nil {
-		return nil
+		var notFound *exec.Error
+		if errors.As(err, &notFound) {
+			return nil, nil // ipmitool absent: no BMC on this machine (empty)
+		}
+		return nil, err // tool present but the BMC is unreachable (error)
 	}
 	all := parseSDR(out)
 
@@ -301,7 +323,7 @@ func (s *defaultSource) fetchFresh() []Sensor {
 	s.mu.Unlock()
 	s.saveNameCache(dir, useful, at)
 
-	return all
+	return all, nil
 }
 
 // saveNameCache persists the name cache to disk. It must be called without
