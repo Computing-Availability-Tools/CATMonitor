@@ -179,6 +179,9 @@ func Default() *Config {
 		},
 		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3, Rotation: "daily"},
 		Health:  HealthConfig{Enabled: true, WeightScheme: "auto"},
+		// The deployed default keeps Low diagnostics off at BOTH gates
+		// (collection + filter); see metrics.IsWanted / Catalog.Selected.
+		Collection: CollectionConfig{MinPriority: "medium"},
 		Stress: stress.Config{
 			Enabled: false, WebEnabled: false,
 			ControlSocket:     "/run/catmonitor/control.sock",

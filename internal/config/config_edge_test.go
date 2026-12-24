@@ -39,6 +39,10 @@ func TestLoadEmptyKeepsDefaults(t *testing.T) {
 	if cfg.Storage.MaxFileAge.Duration() != 72*time.Hour {
 		t.Errorf("MaxFileAge = %v, want 3 days (72h)", cfg.Storage.MaxFileAge.Duration())
 	}
+	// The deployed default keeps Low diagnostics off at both gates.
+	if cfg.Collection.MinPriority != "medium" {
+		t.Errorf("min_priority = %q, want medium (default)", cfg.Collection.MinPriority)
+	}
 	if !cfg.Health.Enabled || cfg.Health.WeightScheme != "auto" {
 		t.Errorf("Health = %+v, want enabled/auto", cfg.Health)
 	}

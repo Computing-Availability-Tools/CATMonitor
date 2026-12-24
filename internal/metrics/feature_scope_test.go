@@ -122,6 +122,8 @@ func TestLoadFeatureOverridesFieldMerge(t *testing.T) {
 // A feature can demote a catalogued High metric to Low (opt-out).
 func TestLoadFeatureOverridesDemotes(t *testing.T) {
 	t.Cleanup(resetState)
+	// The deployed default threshold keeps Low diagnostics off at both gates.
+	SetCollectionThreshold("medium")
 	if err := Init(writeFile(t, "base.yaml", cpuCatalogYAML)); err != nil {
 		t.Fatalf("Init: %v", err)
 	}

@@ -12,9 +12,11 @@
 //
 // Selection (whether a metric is collected):
 //   - Unscoped (catmonitor.yaml features empty): a metric survives Filter when
-//     its priority is High/Medium OR static==true (Low diagnostics off by
-//     default); min_priority gates the pre-filter (AnyWanted skips sub-methods
-//     whose metrics are all below the threshold). Uncatalogued -> default-allow.
+//     its priority >= min_priority (or static). The deployed default
+//     (config.Default presets "medium") keeps Low diagnostics off; the
+//     threshold applies to BOTH the collection gate (IsWanted/AnyWanted)
+//     and the filter (Selected) so a metric is never collected-then-dropped
+//     or dropped-but-collected. Uncatalogued -> default-allow.
 //   - Scoped (features non-empty): SetFeatureScope builds a whitelist = the union
 //     of (component,name) listed across the enabled features' metrics.yaml. A
 //     metric survives only if listed by some feature AND priority >= min_priority
@@ -170,7 +172,11 @@ func IsWanted(component, name string) bool {
 		// scoped: min_priority is the floor; statics always wanted
 		return priorityValue(sp.Priority) >= collectionThreshold || sp.Static
 	}
-	return priorityValue(sp.Priority) >= collectionThreshold
+	// Unscoped: the SAME rule as Selected — min_priority is the floor,
+	// statics (identity info, not diagnostics) always wanted. Without the
+	// static clause a static Low metric would be kept by the filter but
+	// never collected (AnyWanted gates the sub-method off).
+	return priorityValue(sp.Priority) >= collectionThreshold || sp.Static
 }
 
 // AnyWanted reports whether any of the given metrics should be collected.
@@ -395,10 +401,10 @@ func ComponentIntervals(path string) (map[string]time.Duration, error) {
 }
 
 // Selected reports whether a metric should survive into the snapshot.
-// Unscoped (features empty): High|Medium|Static, default-allow uncatalogued
-// (catalog drift must not drop data). Scoped (features non-empty): only metrics
-// listed by an enabled feature AND with priority >= min_priority (or static)
-// survive; out-of-scope metrics are dropped regardless of priority.
+// Both gates (IsWanted at collection, Selected at the filter) apply the same
+// rule: priority >= min_priority (or static), on top of the feature scope.
+// Default-allow uncatalogued metrics and absent components (catalog drift
+// must not drop data).
 func (c *Catalog) Selected(component, name string) bool {
 	if c == nil {
 		return inScope(component, name)
@@ -417,7 +423,10 @@ func (c *Catalog) Selected(component, name string) bool {
 	if scopeActive {
 		return priorityValue(sp.Priority) >= collectionThreshold || sp.Static
 	}
-	return sp.Priority == "High" || sp.Priority == "Medium" || sp.Static
+	// Unscoped: min_priority is the floor for BOTH gates (IsWanted collects,
+	// Selected keeps); the deployed default (config.Default presets
+	// "medium") keeps Low diagnostics off, matching the previous behavior.
+	return priorityValue(sp.Priority) >= collectionThreshold || sp.Static
 }
 
 // Filter drops metrics not selected by the catalog. If no catalog is loaded, the
