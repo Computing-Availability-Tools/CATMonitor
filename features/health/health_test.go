@@ -87,16 +87,26 @@ func TestEvaluateFullCPUOnlyWithIssues(t *testing.T) {
 
 	result := evaluator.Evaluate(metrics)
 
-	// No chassis metrics → chassis weight (10) redistributed to CPU (25→35)
-	// CPU: 35 - 7 (usage>90% 20% of 35) = 28
+	// Network/chassis absent → credited at full weight (unknown ≠ unhealthy),
+	// listed in MissingComponents (no statuses passed → "未采集到").
+	// CPU: 25 - 5 (usage>90% 20% of 25) = 20
 	// Memory: 25 - 6.25 (usage>90% 25%) - 1.25 (ce_error 5%) = 17.5 → 17
 	// Disk: 30 - 4.5 (space>80% 15%) = 25.5 → 25
-	// Total: 28 + 17 + 25 = 70
-	if result.Score != 70 {
-		t.Errorf("expected total score 70, got %d", result.Score)
+	// Network: 10 (credited) Chassis: 10 (credited)
+	// Total: 20 + 17 + 25 + 10 + 10 = 82
+	if result.Score != 82 {
+		t.Errorf("expected total score 82, got %d", result.Score)
 	}
-	if result.Grade != "Warning" {
-		t.Errorf("expected grade 'Warning', got '%s'", result.Grade)
+	if result.Grade != "Good" {
+		t.Errorf("expected grade 'Good', got '%s'", result.Grade)
+	}
+	if len(result.MissingComponents) != 4 {
+		t.Fatalf("expected 4 missing components (gpu, npu, network, chassis), got %+v", result.MissingComponents)
+	}
+	for _, miss := range result.MissingComponents {
+		if miss.Reason != "未采集到" {
+			t.Errorf("missing %s reason = %q, want 未采集到", miss.Component, miss.Reason)
+		}
 	}
 }
 
