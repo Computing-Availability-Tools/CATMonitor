@@ -20,9 +20,15 @@ type FaultStorage struct {
 	detector   *FaultDetector
 	dispatcher *Dispatcher
 	mu         sync.RWMutex
-	snapshot   map[string]FaultEvent // npu_id -> latest active (non-recovered) fault
-	written    bool                  // at least one Write has occurred
-	logger     *slog.Logger
+	// active tracks the FULL set of active faults per NPU (npu_id → fault
+	// type → last transition event). Snapshot() renders one event per NPU
+	// from it — the highest-severity active fault. Keeping every active
+	// fault is what makes recovery correct: a recovery clears only its own
+	// type, and when the top fault recovers the next one is promoted
+	// instead of the slot silently going empty while lower faults persist.
+	active  map[string]map[FaultType]FaultEvent
+	written bool // at least one Write has occurred
+	logger  *slog.Logger
 }
 
 // NewFaultStorage wires the detector and dispatcher around an inner storage.
@@ -34,7 +40,7 @@ func NewFaultStorage(inner collector.Storage, det *FaultDetector, disp *Dispatch
 		inner:      inner,
 		detector:   det,
 		dispatcher: disp,
-		snapshot:   make(map[string]FaultEvent),
+		active:     make(map[string]map[FaultType]FaultEvent),
 		logger:     logger,
 	}
 }
@@ -57,31 +63,52 @@ func (s *FaultStorage) Write(metrics []collector.Metric) error {
 	return nil
 }
 
-// updateSnapshot keeps the latest active fault per NPU. A recovered event
-// clears the slot; a new active fault overwrites it. Only npu events are
-// tracked (component-agnostic check kept simple).
+// updateSnapshot maintains the full active set. An active fault upserts its
+// (npu, type) slot; a recovery removes exactly that type — the NPU's
+// rendered top fault (see Snapshot) promotes the next active fault, or
+// disappears once every fault on that NPU has recovered. Only npu events
+// are tracked (component-agnostic check kept simple).
 func (s *FaultStorage) updateSnapshot(ev FaultEvent) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if ev.Recovered {
-		delete(s.snapshot, ev.NPUID)
+		if types := s.active[ev.NPUID]; types != nil {
+			delete(types, ev.Type)
+			if len(types) == 0 {
+				delete(s.active, ev.NPUID)
+			}
+		}
 		return
 	}
-	// Keep the highest-severity active fault per NPU; a new fault replaces
-	// the previous so the snapshot reflects the most recent condition.
-	s.snapshot[ev.NPUID] = ev
+	if s.active[ev.NPUID] == nil {
+		s.active[ev.NPUID] = make(map[FaultType]FaultEvent)
+	}
+	s.active[ev.NPUID][ev.Type] = ev
 }
 
-// Snapshot returns a copy of the latest active fault per NPU. Used by the
-// REST GET /faultsub/snapshot endpoint.
+// Snapshot returns the highest-severity active fault per NPU. Used by the
+// REST GET /faultsub/snapshot endpoint. Ties on severity break by recency.
 func (s *FaultStorage) Snapshot() map[string]FaultEvent {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make(map[string]FaultEvent, len(s.snapshot))
-	for k, v := range s.snapshot {
-		out[k] = v
+	out := make(map[string]FaultEvent, len(s.active))
+	for npuID, types := range s.active {
+		out[npuID] = topFault(types)
 	}
 	return out
+}
+
+// topFault returns the highest-severity event of a per-NPU active set;
+// ties on severity break by recency.
+func topFault(types map[FaultType]FaultEvent) FaultEvent {
+	var best FaultEvent
+	for _, ev := range types {
+		if severityRank(ev.Severity) > severityRank(best.Severity) ||
+			(severityRank(ev.Severity) == severityRank(best.Severity) && ev.Timestamp.After(best.Timestamp)) {
+			best = ev
+		}
+	}
+	return best
 }
 
 // Ready reports whether at least one Write has occurred (i.e. the daemon has

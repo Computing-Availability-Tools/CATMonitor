@@ -59,16 +59,19 @@ func (s Severity) AtLeast(min string) bool {
 	if min == "" {
 		return true
 	}
-	v := func(x Severity) int {
-		if x == SeverityCritical {
-			return 2
-		}
-		if x == SeverityWarning {
-			return 1
-		}
-		return 0
+	return severityRank(s) >= severityRank(Severity(min))
+}
+
+// severityRank orders severities for threshold checks and snapshot
+// rendering: critical(2) > warning(1) > anything else(0).
+func severityRank(s Severity) int {
+	if s == SeverityCritical {
+		return 2
 	}
-	return v(s) >= v(Severity(min))
+	if s == SeverityWarning {
+		return 1
+	}
+	return 0
 }
 
 // FaultEvent is the unit pushed to subscribers and stored for REST retrieval.
