@@ -3,6 +3,7 @@
 package cpu
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -517,5 +518,50 @@ func TestCollectorInterface(t *testing.T) {
 	}
 	if !c.DefaultEnabled() {
 		t.Error("expected default enabled true")
+	}
+}
+
+func readTopoFixture(t *testing.T) string {
+	t.Helper()
+	return readFile(t, "../../../tests/testdata/lscpu-output.txt")
+}
+
+// 外部代码审查 1.7: 采集器侧的 startup-once 旗标也必须成功才置位——
+// lscpu 首次失败 (启动时工具暂不可用) 后, 下一轮 Collect 重试并产出
+// 拓扑指标, 而不是把首次失败闩成永久数据空洞。
+func TestTopologyRetryAfterFailure(t *testing.T) {
+	useTestdata(t)
+	c := New()
+
+	calls := 0
+	lscpu.SetFetcher(func() (string, error) {
+		calls++
+		if calls == 1 {
+			return "", errors.New("lscpu not ready yet")
+		}
+		return readTopoFixture(t), nil
+	})
+	t.Cleanup(lscpu.ResetFetcher)
+
+	// 第一轮: 拓扑子项失败, 旗标不置位, 其余指标照常。
+	m1, err := c.Collect()
+	if err != nil {
+		t.Fatalf("first Collect: %v", err)
+	}
+	if findMetric(m1, "core_num", "", "") != nil {
+		t.Fatal("first Collect must not carry topology (lscpu failed)")
+	}
+	// 第二轮: lscpu 恢复 → 拓扑产出。
+	m2, err := c.Collect()
+	if err != nil {
+		t.Fatalf("second Collect: %v", err)
+	}
+	if findMetric(m2, "core_num", "", "") == nil {
+		t.Fatal("second Collect must carry topology after lscpu recovery")
+	}
+	// 第三轮: 旗标已置位, 不再重复产出拓扑 (一次性不变量)。
+	m3, _ := c.Collect()
+	if findMetric(m3, "core_num", "", "") != nil {
+		t.Fatal("topology must be emitted once, not every cycle")
 	}
 }

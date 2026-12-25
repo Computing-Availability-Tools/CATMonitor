@@ -84,11 +84,10 @@ var deviceMetricNames = append([]string{
 // metrics are collected in a separate goroutine, so 8-card latency ≈ 1-card.
 type NPUCollector struct {
 	mu              sync.Mutex
-	devices         []npuDevice // populated at startup from CardList + DeviceNumInCard
-	devicesReady    bool
-	devicesErr      error             // latched when the DCMI layer is up but enumeration fails
+	devices         []npuDevice       // populated once discovery SUCCEEDS; retried on failure
+	devicesReady    bool              // set only after a successful dcmi enumeration
 	prevEcc         map[string]uint64 // key "card:chip:type:kind" → cumulative count for delta
-	staticCollected bool              // topo, npu_num, driver_version, chip_type, comm_topo
+	staticCollected bool              // topo, npu_num, driver_version, chip_type (set only on success)
 }
 
 func New() *NPUCollector {
@@ -122,12 +121,14 @@ func (c *NPUCollector) Collect() ([]collector.Metric, error) {
 
 	// Phase 1: global/static metrics (once). Skip when no devices to avoid
 	// emitting npu_num=0 which would falsely trigger accelerated server type.
-	if !c.staticCollected {
-		c.staticCollected = true
-		if len(c.devices) > 0 && collector.AnyWanted("npu", []string{"npu_num", "driver_version", "chip_type", "comm_topo"}) {
-			if m, err := c.collectStatic(now); err == nil {
-				allMetrics = append(allMetrics, m...)
-			}
+	// staticCollected is set only on success — a failed collectStatic (e.g.
+	// npu-smi unreachable while the driver is still loading) is retried on
+	// the next cycle instead of latched into a permanent data hole.
+	if !c.staticCollected && len(c.devices) > 0 &&
+		collector.AnyWanted("npu", []string{"npu_num", "driver_version", "chip_type", "comm_topo"}) {
+		if m, err := c.collectStatic(now); err == nil {
+			c.staticCollected = true
+			allMetrics = append(allMetrics, m...)
 		}
 	}
 

@@ -131,12 +131,25 @@ func (s *Scheduler) runCollector(ctx context.Context, c Collector, interval time
 }
 
 // collectAndStore collects metrics from a collector and stores them.
+// Failing collections are retried by design (transient sources such as a
+// driver still loading recover on a later cycle), so the error log is
+// transition-driven: the first failure logs at Error, an identical repeat
+// at Debug, and a recovery at Info — one error line per 2s boot window
+// would otherwise be log spam.
 func (s *Scheduler) collectAndStore(c Collector) {
 	metrics, err := c.Collect()
 	if err != nil {
-		s.logger.Error("collection failed", "collector", c.Name(), "error", err)
+		prev := s.getRunStatus(c.Name())
+		if prev.Status == StatusError && prev.LastError == err.Error() {
+			s.logger.Debug("collection still failing", "collector", c.Name(), "error", err)
+		} else {
+			s.logger.Error("collection failed", "collector", c.Name(), "error", err)
+		}
 		s.setRunStatus(c.Name(), RunStatus{Status: StatusError, LastError: err.Error(), LastRun: time.Now()})
 		return
+	}
+	if prev := s.getRunStatus(c.Name()); prev.Status == StatusError {
+		s.logger.Info("collection recovered", "collector", c.Name())
 	}
 	if s.filter != nil {
 		metrics = s.filter(metrics)
@@ -170,6 +183,13 @@ func (s *Scheduler) setRunStatus(name string, st RunStatus) {
 	s.statusMu.Lock()
 	s.statuses[name] = st
 	s.statusMu.Unlock()
+}
+
+// getRunStatus returns the last observed run status of one collector.
+func (s *Scheduler) getRunStatus(name string) RunStatus {
+	s.statusMu.Lock()
+	defer s.statusMu.Unlock()
+	return s.statuses[name]
 }
 
 // Stop signals all collectors to stop and waits for them to finish.

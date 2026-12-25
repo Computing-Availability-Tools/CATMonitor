@@ -77,27 +77,24 @@ const (
 // whose cards are numbered consecutively from 0 (e.g. 8-card trainers).
 func (c *NPUCollector) ensureDevices() error {
 	if c.devicesReady {
-		return c.devicesErr
+		return nil // discovery already succeeded
 	}
-	c.devicesReady = true
 	src := dcmi.Default()
 	if !src.Available() {
 		return nil // built without the dcmi tag: no Ascend support (empty)
 	}
 	if err := src.Init(); err != nil {
-		// The DCMI binding is compiled in but cannot talk to the driver:
-		// either no Ascend hardware is present (wrong image for this host)
-		// or the driver is down. Loud either way — an operator running an
-		// NPU-capable build expects NPU data.
-		c.devicesErr = fmt.Errorf("dcmi init failed: %w", err)
-		return c.devicesErr
+		// The DCMI binding is compiled in but cannot talk to the driver —
+		// commonly the daemon started before the Ascend driver finished
+		// loading. Transient: NOT latched, so the next cycle retries and
+		// the collector recovers as soon as the driver comes up.
+		return fmt.Errorf("dcmi init failed: %w", err)
 	}
 	_, cards, err := src.CardList()
 	if err != nil {
 		// Driver initialized but card enumeration failed: hardware exists
-		// but is unreachable — an error, not the expected empty state.
-		c.devicesErr = fmt.Errorf("dcmi card enumeration failed: %w", err)
-		return c.devicesErr
+		// but is unreachable. Transient as well — retried next cycle.
+		return fmt.Errorf("dcmi card enumeration failed: %w", err)
 	}
 	for _, cardID := range cards {
 		devMax, _, _, err := src.DeviceIDInCard(cardID)
@@ -112,11 +109,14 @@ func (c *NPUCollector) ensureDevices() error {
 			c.devices = append(c.devices, npuDevice{cardID: cardID, devID: d, phyID: phyID})
 		}
 	}
+	c.devicesReady = true // only on success: failures retry next cycle
 	return nil
 }
 
 // collectStatic collects global/static metrics once: npu_num, comm_topo,
-// driver_version, chip_type (per device).
+// driver_version, chip_type (per device). A failing npu-smi topo fetch
+// propagates the error so the caller retries the whole static set next
+// cycle; optional fields (driver version, chip info) degrade silently.
 func (c *NPUCollector) collectStatic(now time.Time) ([]collector.Metric, error) {
 	var metrics []collector.Metric
 
@@ -127,7 +127,9 @@ func (c *NPUCollector) collectStatic(now time.Time) ([]collector.Metric, error) 
 	})
 
 	// comm_topo (npu-smi info -t topo)
-	if topo, err := npu_smi.Default().Topo(); err == nil && topo != "" {
+	if topo, err := npu_smi.Default().Topo(); err != nil {
+		return nil, fmt.Errorf("npu-smi topo: %w", err) // retry next cycle
+	} else if topo != "" {
 		metrics = append(metrics, collector.Metric{
 			Component: "npu", Name: "comm_topo", Value: 0, Unit: "",
 			Labels: map[string]string{"topo": topo}, Timestamp: now,

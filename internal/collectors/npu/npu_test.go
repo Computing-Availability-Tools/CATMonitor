@@ -587,17 +587,51 @@ func TestCollectCardListFailureIsError(t *testing.T) {
 	}
 }
 
-// The enumeration error latches (devicesReady): a broken driver keeps
-// reporting error on every cycle instead of silently flipping to empty.
-func TestCollectEnumerationErrorLatches(t *testing.T) {
-	dcmi.SetProvider(cardListFailProvider{&dcmi.MockProvider{}})
+// 外部代码审查 1.7: 启动时驱动未就绪是常见场景——设备发现失败必须是
+// 暂态的: 首次 Collect 报错, 驱动恢复后的下一轮重试成功并产出数据
+// (旧的闩锁语义把一次失败变成进程生命周期的永久数据空洞)。
+type recoverableProvider struct {
+	*cardListFailProvider
+	recovered bool
+}
+
+func (p *recoverableProvider) CardList() (int, []int, error) {
+	if p.recovered {
+		return 1, []int{0}, nil
+	}
+	p.recovered = true
+	return 0, nil, errors.New("dcmi_get_card_list failed")
+}
+
+func TestCollectEnumerationErrorRetries(t *testing.T) {
+	dcmi.SetProvider(&recoverableProvider{cardListFailProvider: &cardListFailProvider{&dcmi.MockProvider{
+		DriverVer: "23.0.rc2",
+		Temp:      map[[2]int]int{{0, 0}: 40},
+	}}})
 	t.Cleanup(func() { dcmi.SetProvider(nil) })
 
 	c := New()
 	if _, err := c.Collect(); err == nil {
-		t.Fatal("first Collect must error")
+		t.Fatal("first Collect (driver not ready) must error")
 	}
-	if _, err := c.Collect(); err == nil {
-		t.Fatal("second Collect must keep reporting the latched error")
+	// 驱动就绪后: 下一轮重试成功, 设备被发现, Collect 正常返回。
+	m, err := c.Collect()
+	if err != nil {
+		t.Fatalf("second Collect after driver recovery must succeed, got: %v", err)
+	}
+	if len(c.devices) == 0 {
+		t.Fatal("devices must be discovered after recovery")
+	}
+	if len(m) == 0 {
+		t.Fatal("recovered Collect must produce metrics")
+	}
+	found := false
+	for _, mm := range m {
+		if mm.Name == "temperature" {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("recovered Collect should carry device temperature, got %+v", m)
 	}
 }

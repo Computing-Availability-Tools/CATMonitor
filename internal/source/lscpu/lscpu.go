@@ -1,13 +1,16 @@
 // Package lscpu provides a data source that runs the external `lscpu` command
 // and parses its output into a CPU topology struct.
 //
-// The topology is essentially static, so the first successful call to
+// The topology is essentially static, so the first SUCCESSFUL call to
 // Topology() caches the result permanently and subsequent calls return the
-// cached value without re-invoking lscpu (mirrors the project's
-// "modelInfoCollected" startup-once caching idiom, decision A).
+// cached value without re-invoking lscpu. A FAILED call is never cached:
+// lscpu may be missing or the exec may fail transiently while the machine
+// is still booting, and a failure latched into a once-cache would leave the
+// topology empty for the whole process lifetime. Failure costs one exec
+// attempt per call until it succeeds.
 //
 // The source is a process-wide singleton (Default). Tests inject mock output
-// via SetMock.
+// via SetMock or a failing fetch via SetFetcher.
 package lscpu
 
 import (
@@ -36,21 +39,52 @@ type Source interface {
 	Available() bool
 }
 
-type defaultSource struct {
-	once    sync.Once
-	cached  *Topology
-	mockOut string
+type fetcher = func() (string, error)
+
+func realFetch() (string, error) {
+	o, err := exec.Command("lscpu").Output()
+	if err != nil {
+		return "", err
+	}
+	return string(o), nil
 }
 
-var defaultSrc = &defaultSource{}
+type defaultSource struct {
+	mu     sync.Mutex
+	done   bool // set only after a successful fetch+parse
+	cached *Topology
+	fetch  fetcher
+}
+
+var defaultSrc = &defaultSource{fetch: realFetch}
 
 func Default() Source { return defaultSrc }
 
 // SetMock injects canned lscpu output for testing (clears the cache so the
 // next Topology() call re-parses the mock).
 func SetMock(out string) {
-	defaultSrc.mockOut = out
-	defaultSrc.once = sync.Once{}
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.fetch = func() (string, error) { return out, nil }
+	defaultSrc.done = false
+	defaultSrc.cached = nil
+}
+
+// SetFetcher swaps the underlying fetch (tests inject failures).
+func SetFetcher(f fetcher) {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.fetch = f
+	defaultSrc.done = false
+	defaultSrc.cached = nil
+}
+
+// ResetFetcher restores the real lscpu exec.
+func ResetFetcher() {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.fetch = realFetch
+	defaultSrc.done = false
 	defaultSrc.cached = nil
 }
 
@@ -60,24 +94,17 @@ func (s *defaultSource) Available() bool {
 }
 
 func (s *defaultSource) Topology() (*Topology, error) {
-	var perr error
-	s.once.Do(func() {
-		var out string
-		if s.mockOut != "" {
-			out = s.mockOut
-		} else {
-			o, err := exec.Command("lscpu").Output()
-			if err != nil {
-				perr = err
-				return
-			}
-			out = string(o)
-		}
-		s.cached = parseLscpu(out)
-	})
-	if perr != nil {
-		return nil, perr
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.done {
+		return s.cached, nil
 	}
+	out, err := s.fetch()
+	if err != nil {
+		return nil, err // not cached: retried on the next call
+	}
+	s.cached = parseLscpu(out)
+	s.done = true
 	return s.cached, nil
 }
 

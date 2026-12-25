@@ -2,12 +2,14 @@
 // --type 17` command and parses its SMBIOS Memory Device entries into typed
 // structs describing installed DIMMs.
 //
-// DIMM inventory is static, so the first successful call to MemoryDevices()
-// caches the result permanently (mirrors the lscpu source's sync.Once idiom).
+// DIMM inventory is static, so the first SUCCESSFUL call to MemoryDevices()
+// caches the result permanently. A FAILED call is never cached: dmidecode
+// typically requires root, and a permission error or transient exec failure
+// latched into a once-cache would leave the inventory empty for the whole
+// process lifetime; failures are retried on each call until they succeed.
 // The source is a process-wide singleton (Default); tests inject mock output
-// via SetMock. dmidecode typically requires root; when unavailable or
-// permission-denied, Available() returns false and MemoryDevices() returns
-// an error so the caller can gracefully degrade.
+// via SetMock/SetSystemMock. When dmidecode is unavailable, MemoryDevices()
+// returns an error so the caller can gracefully degrade.
 package dmidecode
 
 import (
@@ -29,7 +31,7 @@ type MemoryDevice struct {
 }
 
 // SystemInfo holds the SMBIOS System Information (type 1) entry describing the
-// server/device identity. Static; cached permanently after the first call.
+// server/device identity. Static; cached permanently after a successful call.
 type SystemInfo struct {
 	Manufacturer string // e.g. "Supermicro"
 	ProductName  string // e.g. "X12STW-F" (board/product); "To be filled by O.E.M." when unset
@@ -50,31 +52,87 @@ type Source interface {
 	Available() bool
 }
 
-type defaultSource struct {
-	once       sync.Once
-	cached     []MemoryDevice
-	systemOnce sync.Once
-	cachedSys  *SystemInfo
-	mockOut    string
-	mockSysOut string
+type fetcher = func() (string, error)
+
+func realMemFetch() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	o, err := exec.CommandContext(ctx, "dmidecode", "--type", "17").Output()
+	if err != nil {
+		return "", err
+	}
+	return string(o), nil
 }
 
-var defaultSrc = &defaultSource{}
+func realSysFetch() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	o, err := exec.CommandContext(ctx, "dmidecode", "--type", "1").Output()
+	if err != nil {
+		return "", err
+	}
+	return string(o), nil
+}
+
+type defaultSource struct {
+	mu        sync.Mutex
+	memDone   bool // set only after a successful --type 17 fetch
+	cached    []MemoryDevice
+	memFetch  fetcher
+	sysDone   bool // set only after a successful --type 1 fetch
+	cachedSys *SystemInfo
+	sysFetch  fetcher
+}
+
+var defaultSrc = &defaultSource{memFetch: realMemFetch, sysFetch: realSysFetch}
 
 func Default() Source { return defaultSrc }
 
 // SetMock injects canned `dmidecode --type 17` output for testing (clears the
 // cache so the next call re-parses the mock).
 func SetMock(out string) {
-	defaultSrc.mockOut = out
-	defaultSrc.once = sync.Once{}
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.memFetch = func() (string, error) { return out, nil }
+	defaultSrc.memDone = false
 	defaultSrc.cached = nil
 }
 
 // SetSystemMock injects canned `dmidecode --type 1` output for testing.
 func SetSystemMock(out string) {
-	defaultSrc.mockSysOut = out
-	defaultSrc.systemOnce = sync.Once{}
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.sysFetch = func() (string, error) { return out, nil }
+	defaultSrc.sysDone = false
+	defaultSrc.cachedSys = nil
+}
+
+// SetMemoryFetcher / SetSystemFetcher swap the underlying fetch (tests
+// inject failures); ResetFetchers restores the real execs.
+func SetMemoryFetcher(f fetcher) {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.memFetch = f
+	defaultSrc.memDone = false
+	defaultSrc.cached = nil
+}
+
+func SetSystemFetcher(f fetcher) {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.sysFetch = f
+	defaultSrc.sysDone = false
+	defaultSrc.cachedSys = nil
+}
+
+func ResetFetchers() {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
+	defaultSrc.memFetch = realMemFetch
+	defaultSrc.memDone = false
+	defaultSrc.cached = nil
+	defaultSrc.sysFetch = realSysFetch
+	defaultSrc.sysDone = false
 	defaultSrc.cachedSys = nil
 }
 
@@ -84,50 +142,32 @@ func (s *defaultSource) Available() bool {
 }
 
 func (s *defaultSource) MemoryDevices() ([]MemoryDevice, error) {
-	var perr error
-	s.once.Do(func() {
-		var out string
-		if s.mockOut != "" {
-			out = s.mockOut
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			o, err := exec.CommandContext(ctx, "dmidecode", "--type", "17").Output()
-			if err != nil {
-				perr = err
-				return
-			}
-			out = string(o)
-		}
-		s.cached = parseDmidecode(out)
-	})
-	if perr != nil {
-		return nil, perr
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.memDone {
+		return s.cached, nil
 	}
+	out, err := s.memFetch()
+	if err != nil {
+		return nil, err // not cached: retried on the next call
+	}
+	s.cached = parseDmidecode(out)
+	s.memDone = true
 	return s.cached, nil
 }
 
 func (s *defaultSource) SystemInfo() (*SystemInfo, error) {
-	var perr error
-	s.systemOnce.Do(func() {
-		var out string
-		if s.mockSysOut != "" {
-			out = s.mockSysOut
-		} else {
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			o, err := exec.CommandContext(ctx, "dmidecode", "--type", "1").Output()
-			if err != nil {
-				perr = err
-				return
-			}
-			out = string(o)
-		}
-		s.cachedSys = parseSystemInfo(out)
-	})
-	if perr != nil {
-		return nil, perr
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sysDone {
+		return s.cachedSys, nil
 	}
+	out, err := s.sysFetch()
+	if err != nil {
+		return nil, err // not cached: retried on the next call
+	}
+	s.cachedSys = parseSystemInfo(out)
+	s.sysDone = true
 	return s.cachedSys, nil
 }
 

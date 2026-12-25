@@ -1,6 +1,7 @@
 package lscpu
 
 import (
+	"errors"
 	"os"
 	"testing"
 )
@@ -77,5 +78,36 @@ func TestTopologyMockInject(t *testing.T) {
 	}
 	if topo.Cores != 64 || topo.Sockets != 4 {
 		t.Errorf("mock parse: expected 64 cores/4 sockets, got %d/%d", topo.Cores, topo.Sockets)
+	}
+}
+
+// 外部代码审查 1.7: 失败不得被 once 缓存——首次失败后 (例如启动时
+// lscpu 尚不可用), 后续调用必须重试并在成功后缓存。
+func TestTopologyFailureIsNotCached(t *testing.T) {
+	calls := 0
+	fetch := func() (string, error) {
+		calls++
+		if calls == 1 {
+			return "", errors.New("lscpu not ready yet")
+		}
+		return "CPU(s): 64\nSocket(s): 4\n", nil
+	}
+	SetFetcher(fetch)
+	defer ResetFetcher()
+
+	if _, err := Default().Topology(); err == nil {
+		t.Fatal("first call must fail")
+	}
+	topo, err := Default().Topology()
+	if err != nil {
+		t.Fatalf("second call must succeed after recovery, got: %v", err)
+	}
+	if topo.Cores != 64 {
+		t.Errorf("recovered topology Cores = %d, want 64", topo.Cores)
+	}
+	// 第三次调用走缓存, 不再执行 fetch。
+	callsBefore := calls
+	if _, err := Default().Topology(); err != nil || calls != callsBefore {
+		t.Errorf("success must cache: calls %d->%d err=%v", callsBefore, calls, err)
 	}
 }

@@ -49,9 +49,9 @@ func realFetch(args ...string) (string, error) {
 }
 
 type defaultSource struct {
+	mu        sync.Mutex
 	fetch     fetcher
-	mock      string
-	topoOnce  sync.Once
+	topoDone  bool // set only after a successful topo fetch
 	topoCache string
 }
 
@@ -60,14 +60,18 @@ var defaultSrc = &defaultSource{fetch: realFetch}
 func Default() Source { return defaultSrc }
 
 func SetMock(f fetcher) {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
 	defaultSrc.fetch = f
-	defaultSrc.topoOnce = sync.Once{}
+	defaultSrc.topoDone = false
 	defaultSrc.topoCache = ""
 }
 
 func ResetFetcher() {
+	defaultSrc.mu.Lock()
+	defer defaultSrc.mu.Unlock()
 	defaultSrc.fetch = realFetch
-	defaultSrc.topoOnce = sync.Once{}
+	defaultSrc.topoDone = false
 	defaultSrc.topoCache = ""
 }
 
@@ -77,16 +81,18 @@ func (s *defaultSource) Available() bool {
 }
 
 func (s *defaultSource) Topo() (string, error) {
-	var perr error
-	s.topoOnce.Do(func() {
-		out, err := s.fetch("info", "-t", "topo")
-		if err != nil {
-			perr = err
-			return
-		}
-		s.topoCache = strings.TrimSpace(out)
-	})
-	return s.topoCache, perr
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.topoDone {
+		return s.topoCache, nil
+	}
+	out, err := s.fetch("info", "-t", "topo")
+	if err != nil {
+		return "", err // not cached: retried on the next call
+	}
+	s.topoCache = strings.TrimSpace(out)
+	s.topoDone = true
+	return s.topoCache, nil
 }
 
 func (s *defaultSource) HccsBandwidth(card, chip int) (*HccsBw, error) {

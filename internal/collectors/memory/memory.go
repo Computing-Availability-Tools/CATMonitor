@@ -92,14 +92,14 @@ func (c *MemoryCollector) Collect() ([]collector.Metric, error) {
 			metrics = append(metrics, m...)
 		}
 	}
-	// Static DIMM inventory (from dmidecode, startup-once).
-	if !c.moduleInfoCollected {
-		if collector.AnyWanted("memory", []string{"module_info", "module_size", "module_num"}) {
-			if m, err := c.collectModuleInfo(now); err == nil {
-				metrics = append(metrics, m...)
-			}
+	// Static DIMM inventory (from dmidecode; the source no longer caches
+	// failures, and this flag latches only on success so a permission or
+	// transient error at startup is retried instead of becoming permanent).
+	if !c.moduleInfoCollected && collector.AnyWanted("memory", []string{"module_info", "module_size", "module_num"}) {
+		if m, err := c.collectModuleInfo(now); err == nil {
+			c.moduleInfoCollected = true
+			metrics = append(metrics, m...)
 		}
-		c.moduleInfoCollected = true
 	}
 
 	return metrics, nil
