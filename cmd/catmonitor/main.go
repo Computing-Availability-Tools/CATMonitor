@@ -257,37 +257,7 @@ func runDaemon() {
 
 		// Build collector metadata + per-component intervals for the global snapshot.
 		regAll := collector.DefaultRegistry.All()
-		collectors := make([]snapshot.CollectorInfo, 0, len(regAll))
-		intervals := make(map[string]int, len(regAll))
-		for _, c := range regAll {
-			interval := c.DefaultInterval()
-			enabled := c.DefaultEnabled()
-			if cc, ok := collectorCfgs[c.Name()]; ok {
-				interval = cc.Interval
-				enabled = cc.Enabled
-			}
-			status := ""
-			if !enabled {
-				status = "disabled"
-			}
-			collectors = append(collectors, snapshot.CollectorInfo{
-				Name:      c.Name(),
-				Component: c.Component(),
-				Priority:  c.Priority().String(),
-				Interval:  interval.String(),
-				Enabled:   enabled,
-				Status:    status,
-			})
-			intervals[c.Component()] = int(interval / time.Millisecond)
-		}
-		// Global cadence C_global: min over per-component cadences.
-		minMS := 0
-		for _, ms := range intervals {
-			if minMS == 0 || ms < minMS {
-				minMS = ms
-			}
-		}
-		refresh := time.Duration(minMS) * time.Millisecond
+		collectors, intervals, refresh := buildCollectorMeta(regAll, collectorCfgs)
 		gw = snapshot.NewGlobalWriter(cacheStore, cfg.Snapshot.Dir, refresh, logger)
 		gw.SetCollectors(collectors)
 		gw.SetIntervals(intervals)
@@ -465,6 +435,50 @@ func isCollectorEnabled(cfg *config.Config, name string) bool {
 		return c.Enabled
 	}
 	return true
+}
+
+// buildCollectorMeta derives the global-snapshot metadata from the registry
+// and the resolved collector configs: per-collector info (name/enabled/
+// interval/status), per-component intervals, and the global refresh cadence.
+//
+// The refresh cadence is the minimum interval across ENABLED collectors
+// only: a disabled collector never runs, so its configured interval must not
+// drag the global snapshot refresh rate up (e.g. a turned-off npu with
+// interval 1s would otherwise force a 1s snapshot cadence for everyone).
+// The intervals map still records disabled components — the metadata stays
+// complete and the CollectorInfo already marks them disabled; only the
+// cadence math skips them. All collectors disabled → refresh 0, which the
+// GlobalWriter clamps to its 5s default.
+func buildCollectorMeta(regAll []collector.Collector, cfgs map[string]collector.CollectorConfig) ([]snapshot.CollectorInfo, map[string]int, time.Duration) {
+	collectors := make([]snapshot.CollectorInfo, 0, len(regAll))
+	intervals := make(map[string]int, len(regAll))
+	minMS := 0
+	for _, c := range regAll {
+		interval := c.DefaultInterval()
+		enabled := c.DefaultEnabled()
+		if cc, ok := cfgs[c.Name()]; ok {
+			interval = cc.Interval
+			enabled = cc.Enabled
+		}
+		status := ""
+		if !enabled {
+			status = "disabled"
+		}
+		collectors = append(collectors, snapshot.CollectorInfo{
+			Name:      c.Name(),
+			Component: c.Component(),
+			Priority:  c.Priority().String(),
+			Interval:  interval.String(),
+			Enabled:   enabled,
+			Status:    status,
+		})
+		ms := int(interval / time.Millisecond)
+		intervals[c.Component()] = ms
+		if enabled && ms > 0 && (minMS == 0 || ms < minMS) {
+			minMS = ms
+		}
+	}
+	return collectors, intervals, time.Duration(minMS) * time.Millisecond
 }
 
 // persistToJSONL reports whether a metric should be written to the JSONL
