@@ -43,8 +43,8 @@ func TestLoadEmptyKeepsDefaults(t *testing.T) {
 	if cfg.Collection.MinPriority != "medium" {
 		t.Errorf("min_priority = %q, want medium (default)", cfg.Collection.MinPriority)
 	}
-	if !cfg.Health.Enabled || cfg.Health.WeightScheme != "auto" {
-		t.Errorf("Health = %+v, want enabled/auto", cfg.Health)
+	if !cfg.Health.Enabled {
+		t.Errorf("Health = %+v, want enabled (weight_scheme knob removed)", cfg.Health)
 	}
 	if cfg.FaultSub.Enabled {
 		t.Error("faultsub must default to disabled")

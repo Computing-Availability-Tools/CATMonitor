@@ -69,7 +69,7 @@ NPU 卡数越多，单卡故障对整体算力的影响越大，权重相应提�
 
 ## 3. 自动方案选择
 
-`weight_scheme: auto`（默认）时运行时自动选择：存在 GPU 指标 → `accelerated_8card`；存在 NPU 指标时按 NPU 唯一 `npu_id` 标签数（= 物理卡数）选择：
+方案由运行时自动选择（`weight_scheme` 配置项已移除——CLI 与快照同口径）：存在 GPU 指标 → `accelerated_8card`；存在 NPU 指标时按 NPU 唯一 `npu_id` 标签数（= 物理卡数）选择：
 
 | NPU 卡数 | 自动选择方案 |
 |:--------:|------------|
@@ -77,8 +77,6 @@ NPU 卡数越多，单卡故障对整体算力的影响越大，权重相应提�
 | 1-2 | `accelerated_2card` |
 | 3-4 | `accelerated_4card` |
 | 5-8 | `accelerated_8card` |
-
-也可在 `catmonitor.yaml` 中显式指定 `weight_scheme`；传入方案仅在无 GPU/NPU 指标时生效，检测到 GPU/NPU 指标时 `Evaluate` 以自动检测为准（见 `health.go`）。
 
 > 卡数统计：`npu_id` 标签的唯一值数量。chip0 和 chip1 共享同一 `npu_id`（= card_id），因此 2 个 chip = 1 张卡。Fallback：当无任何 `npu_id` 标签时用 `npu_num / 2`（结果为 0 时取 1，如 `npu_num=1`）。
 

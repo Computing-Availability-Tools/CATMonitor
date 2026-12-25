@@ -224,7 +224,6 @@ storage:
 
 health:
   enabled: true
-  weight_scheme: auto     # auto | cpu_only | accelerated_2card | accelerated_4card | accelerated_8card
 
 collection:
   min_priority: medium   # low (全采) | medium (跳过 Low) | high (仅 High)

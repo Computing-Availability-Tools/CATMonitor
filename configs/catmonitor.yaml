@@ -35,7 +35,6 @@ storage:
 
 health:
   enabled: true
-  weight_scheme: auto
 
 # Explicit high-load diagnostics. The daemon and regular health evaluation
 # never start this feature; CLI/Web execution must be requested explicitly.

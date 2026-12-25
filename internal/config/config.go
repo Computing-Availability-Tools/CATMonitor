@@ -86,8 +86,7 @@ func parseDays(s string) (int, bool) {
 }
 
 type HealthConfig struct {
-	Enabled      bool   `yaml:"enabled"`
-	WeightScheme string `yaml:"weight_scheme"`
+	Enabled bool `yaml:"enabled"`
 }
 type CollectionConfig struct {
 	MinPriority string `yaml:"min_priority"`
@@ -178,7 +177,7 @@ func Default() *Config {
 			"network": {Enabled: true, Interval: 3 * time.Second},
 		},
 		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3, Rotation: "daily"},
-		Health:  HealthConfig{Enabled: true, WeightScheme: "auto"},
+		Health:  HealthConfig{Enabled: true},
 		// The deployed default keeps Low diagnostics off at BOTH gates
 		// (collection + filter); see metrics.IsWanted / Catalog.Selected.
 		Collection: CollectionConfig{MinPriority: "medium"},

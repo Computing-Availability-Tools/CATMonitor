@@ -395,7 +395,11 @@ func runHealth() {
 
 	allMetrics = metrics.Filter(allMetrics)
 
-	scheme := health.GetScheme(cfg.Health.WeightScheme)
+	// Same scheme source as the daemon's GlobalWriter: the health score must
+	// read identically from the CLI and the snapshot. (The weight_scheme
+	// config knob was removed: nobody could make the two callers agree on
+	// it — the daemon ignored it — so both now use auto detection.)
+	scheme := health.GetScheme("auto")
 	eval := health.NewEvaluator(scheme)
 	score := eval.Evaluate(allMetrics)
 
