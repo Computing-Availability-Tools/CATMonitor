@@ -205,9 +205,6 @@ daemon 内置 Prometheus 兼容导出，无需额外进程。
 `configs/catmonitor.yaml`：
 
 ```yaml
-server:
-  type: auto              # auto | cpu_only | accelerated
-
 collectors:               # 每个采集器可独立配置 enabled + interval
   chassis:  { enabled: true, interval: 3s }
   cpu:      { enabled: true, interval: 3s }
@@ -220,10 +217,6 @@ collectors:               # 每个采集器可独立配置 enabled + interval
 storage:
   data_dir: /var/lib/catmonitor/data
   max_file_age: 3d
-  rotation: daily
-
-health:
-  enabled: true
 
 collection:
   min_priority: medium   # low (全采) | medium (跳过 Low) | high (仅 High)

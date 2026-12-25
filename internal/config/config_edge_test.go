@@ -22,9 +22,6 @@ func TestLoadEmptyKeepsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Server.Type != "auto" {
-		t.Errorf("Server.Type = %q, want auto", cfg.Server.Type)
-	}
 	if len(cfg.Collectors) != 7 {
 		t.Errorf("Collectors = %d entries, want 7", len(cfg.Collectors))
 	}
@@ -42,9 +39,6 @@ func TestLoadEmptyKeepsDefaults(t *testing.T) {
 	// The deployed default keeps Low diagnostics off at both gates.
 	if cfg.Collection.MinPriority != "medium" {
 		t.Errorf("min_priority = %q, want medium (default)", cfg.Collection.MinPriority)
-	}
-	if !cfg.Health.Enabled {
-		t.Errorf("Health = %+v, want enabled (weight_scheme knob removed)", cfg.Health)
 	}
 	if cfg.FaultSub.Enabled {
 		t.Error("faultsub must default to disabled")
@@ -102,9 +96,9 @@ straggler_output:
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if cfg.Server.Type != "cpu_only" {
-		t.Errorf("Server.Type = %q", cfg.Server.Type)
-	}
+	// server.type / health.enabled / storage.rotation / straggler.metrics
+	// were dead knobs: removed from the struct; the yaml section above is
+	// silently ignored (kept as a legacy-compat exercise).
 	if cfg.Collectors["cpu"].Enabled {
 		t.Error("cpu must be disabled by override")
 	}

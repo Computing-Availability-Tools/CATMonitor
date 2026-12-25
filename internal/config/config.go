@@ -13,10 +13,8 @@ import (
 )
 
 type Config struct {
-	Server          ServerConfig            `yaml:"server"`
 	Collectors      map[string]CollectorCfg `yaml:"collectors"`
 	Storage         StorageConfig           `yaml:"storage"`
-	Health          HealthConfig            `yaml:"health"`
 	Stress          stress.Config           `yaml:"stress"`
 	Collection      CollectionConfig        `yaml:"collection"`
 	Features        []string                `yaml:"features"`
@@ -26,9 +24,6 @@ type Config struct {
 	Exporter        ExporterConfig          `yaml:"exporter"`
 }
 
-type ServerConfig struct {
-	Type string `yaml:"type"`
-}
 type CollectorCfg struct {
 	Enabled  bool          `yaml:"enabled"`
 	Interval time.Duration `yaml:"interval"`
@@ -36,7 +31,6 @@ type CollectorCfg struct {
 type StorageConfig struct {
 	DataDir    string        `yaml:"data_dir"`
 	MaxFileAge RetentionDays `yaml:"max_file_age"`
-	Rotation   string        `yaml:"rotation"`
 }
 
 // RetentionDays is a retention length in whole days, shared by the daemon
@@ -85,9 +79,6 @@ func parseDays(s string) (int, bool) {
 	return n, true
 }
 
-type HealthConfig struct {
-	Enabled bool `yaml:"enabled"`
-}
 type CollectionConfig struct {
 	MinPriority string `yaml:"min_priority"`
 }
@@ -110,7 +101,6 @@ type StragglerOutputConfig struct {
 	DataDir       string        `yaml:"data_dir"`
 	Retention     time.Duration `yaml:"retention"`
 	FlushInterval time.Duration `yaml:"flush_interval"`
-	Metrics       []string      `yaml:"metrics"`
 }
 type SnapshotConfig struct {
 	Enabled bool   `yaml:"enabled"`
@@ -166,7 +156,6 @@ func validateLegacyStressCompatibility(data []byte) error {
 }
 func Default() *Config {
 	return &Config{
-		Server: ServerConfig{Type: "auto"},
 		Collectors: map[string]CollectorCfg{
 			"chassis": {Enabled: true, Interval: 3 * time.Second},
 			"cpu":     {Enabled: true, Interval: 3 * time.Second},
@@ -176,8 +165,7 @@ func Default() *Config {
 			"npu":     {Enabled: true, Interval: 3 * time.Second},
 			"network": {Enabled: true, Interval: 3 * time.Second},
 		},
-		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3, Rotation: "daily"},
-		Health:  HealthConfig{Enabled: true},
+		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3},
 		// The deployed default keeps Low diagnostics off at BOTH gates
 		// (collection + filter); see metrics.IsWanted / Catalog.Selected.
 		Collection: CollectionConfig{MinPriority: "medium"},
