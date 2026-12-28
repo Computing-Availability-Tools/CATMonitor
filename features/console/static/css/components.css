@@ -434,6 +434,23 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .btn-danger:hover { background: var(--crit-soft); }
 
+/* Small buttons in table rows */
+.btn-sm { padding: 3px 10px; font-size: var(--fs-12); }
+
+.table-actions { display: inline-flex; gap: var(--sp-1); }
+
+/* Label edit rows (settings page) */
+.label-edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.label-edit-row .label-key { width: 140px; flex-shrink: 0; }
+.label-edit-row .label-value { flex: 1; }
+.label-edit-row .btn-sm { flex-shrink: 0; padding: 4px 10px; }
+
 /* Chip-based multi-select for group member nodes. */
 .form-field-chips { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
 

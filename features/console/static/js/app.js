@@ -1567,7 +1567,7 @@ const app = (() => {
 
   function pageSettings() {
     const root = content();
-    const state = { tab: "nodes", config: null, addingNode: false, addingGroup: false };
+    const state = { tab: "nodes", config: null, addingNode: false, addingGroup: false, editingLabelsNode: null };
 
     async function refresh() {
       try {
@@ -1579,7 +1579,7 @@ const app = (() => {
       // Don't re-render while the user is filling out a form — their input
       // would be wiped by the full DOM rebuild. The page refreshes on the
       // next tick after the form is submitted or cancelled.
-      if (state.addingNode || state.addingGroup) return;
+      if (state.addingNode || state.addingGroup || state.editingLabelsNode) return;
       render();
     }
 
@@ -1620,14 +1620,26 @@ const app = (() => {
             { key: "addr", label: "地址" },
             { key: "labels", label: "标签", render: (v) => ui.el("span", "muted", labelsText(v)) },
             { key: "_actions", label: "操作", render: (v, row) => {
-              const btn = ui.el("button", "btn-danger", "删除");
-              btn.addEventListener("click", () => removeNode(row.name));
-              return btn;
+              const wrap = ui.el("span", "table-actions");
+              const editBtn = ui.el("button", "btn-secondary btn-sm", "编辑标签");
+              editBtn.addEventListener("click", () => { state.editingLabelsNode = row.name; render(); });
+              const delBtn = ui.el("button", "btn-danger btn-sm", "删除");
+              delBtn.addEventListener("click", () => removeNode(row.name));
+              ui.append(wrap, editBtn, delBtn);
+              return wrap;
             }},
           ],
           rows: nodes,
         });
         ui.append(section, table);
+      }
+
+      // Label edit form (inline, below the table)
+      if (state.editingLabelsNode) {
+        const node = nodes.find((n) => n.name === state.editingLabelsNode);
+        if (node) {
+          ui.append(section, buildEditLabelsForm(node));
+        }
       }
 
       if (state.addingNode) {
@@ -1638,6 +1650,74 @@ const app = (() => {
         ui.append(section, ui.el("div", "form-actions", "")).appendChild(addBtn);
       }
       root.appendChild(section);
+    }
+
+    function buildEditLabelsForm(node) {
+      const form = ui.el("div", "config-form");
+      ui.append(form, ui.el("label", "form-label", `编辑 ${node.name} 的标签`));
+
+      // Current labels as editable key-value rows
+      const labelRows = ui.el("div");
+      const entries = Object.entries(node.labels || {});
+      const addLabelRow = (key = "", value = "") => {
+        const row = ui.el("div", "label-edit-row");
+        const keyInput = ui.el("input", "form-input label-key");
+        keyInput.type = "text";
+        keyInput.placeholder = "键名";
+        keyInput.value = key;
+        const valInput = ui.el("input", "form-input label-value");
+        valInput.type = "text";
+        valInput.placeholder = "值";
+        valInput.value = value;
+        const rmBtn = ui.el("button", "btn-danger btn-sm", "×");
+        rmBtn.addEventListener("click", () => row.remove());
+        ui.append(row, keyInput, valInput, rmBtn);
+        ui.append(labelRows, row);
+      };
+      if (entries.length === 0) {
+        addLabelRow(); // at least one empty row
+      } else {
+        for (const [k, v] of entries) addLabelRow(k, v);
+      }
+      ui.append(form, labelRows);
+
+      // Add label button
+      const addLabelBtn = ui.el("button", "btn-secondary btn-sm", "+ 添加标签");
+      addLabelBtn.addEventListener("click", () => addLabelRow());
+      ui.append(form, addLabelBtn);
+
+      const actions = ui.el("div", "form-actions");
+      const submit = ui.el("button", "btn-primary", "保存");
+      submit.addEventListener("click", async () => {
+        // Collect key-value pairs from rows
+        const labels = {};
+        for (const row of labelRows.querySelectorAll(".label-edit-row")) {
+          const key = row.querySelector(".label-key").value.trim();
+          const value = row.querySelector(".label-value").value.trim();
+          if (key) labels[key] = value;
+        }
+        try {
+          const resp = await fetch(`/api/v1/nodes/${encodeURIComponent(node.name)}/labels`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ labels }),
+          });
+          if (resp.ok) {
+            state.editingLabelsNode = null;
+            await refresh();
+          } else {
+            const body = await resp.json();
+            alert(`保存失败:${body.error || resp.statusText}`);
+          }
+        } catch (e) {
+          alert(`保存失败:${e.message}`);
+        }
+      });
+      const cancel = ui.el("button", "btn-secondary", "取消");
+      cancel.addEventListener("click", () => { state.editingLabelsNode = null; render(); });
+      ui.append(actions, submit, cancel);
+      ui.append(form, actions);
+      return form;
     }
 
     function buildAddNodeForm() {

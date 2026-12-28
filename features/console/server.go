@@ -67,6 +67,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/config", s.handleGetConfig)
 	s.wrapWrite(mux, "POST /api/v1/nodes", s.handleAddNode)
 	s.wrapWrite(mux, "DELETE /api/v1/nodes/{name}", s.handleRemoveNode)
+	s.wrapWrite(mux, "PATCH /api/v1/nodes/{name}/labels", s.handleUpdateNodeLabels)
 	s.wrapWrite(mux, "POST /api/v1/groups", s.handleAddGroup)
 	s.wrapWrite(mux, "DELETE /api/v1/groups/{name}", s.handleRemoveGroup)
 
@@ -547,6 +548,28 @@ func (s *Server) handleRemoveNode(w http.ResponseWriter, r *http.Request) {
 	s.store.RemoveNode(name)
 	s.logger.Info("node removed via web", "name", name)
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted", "name": name})
+}
+
+func (s *Server) handleUpdateNodeLabels(w http.ResponseWriter, r *http.Request) {
+	name := r.PathValue("name")
+	if !pathPattern.MatchString(name) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid node name"})
+		return
+	}
+	var req struct {
+		Labels map[string]string `json:"labels"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid json"})
+		return
+	}
+	if err := s.config.UpdateNodeLabels(name, req.Labels); err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": err.Error()})
+		return
+	}
+	s.store.UpdateNodeLabels(name, req.Labels)
+	s.logger.Info("node labels updated via web", "name", name, "labels", req.Labels)
+	writeJSON(w, http.StatusOK, map[string]string{"status": "updated", "name": name})
 }
 
 func (s *Server) handleAddGroup(w http.ResponseWriter, r *http.Request) {
