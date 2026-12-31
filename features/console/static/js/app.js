@@ -1979,12 +1979,6 @@ const app = (() => {
           { k: "节点数", v: String(cfg.node_count) },
         ],
       }));
-      // Hint: management moved to dedicated pages.
-      const hint = ui.el("div", "section");
-      ui.append(hint, sectionTitle("管理操作"));
-      ui.append(hint, ui.el("p", "muted",
-        "节点管理(添加/删除/编辑标签)已移至「节点」页面;分组管理(添加/删除)已移至「分组」页面。"));
-      root.appendChild(hint);
     }
 
     root.appendChild(ui.skeleton());
