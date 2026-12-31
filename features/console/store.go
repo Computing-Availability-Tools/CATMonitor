@@ -513,3 +513,8 @@ func (s *FleetStore) RemoveNode(name string) {
 func (s *FleetStore) UpdateGroups(groups []GroupConfig) {
 	s.cfg.Groups = groups
 }
+
+// UpdateNodeLabels replaces a node's labels (hot-reload from web config).
+func (s *FleetStore) UpdateNodeLabels(name string, labels map[string]string) {
+	s.reg.UpdateNodeLabels(name, labels)
+}

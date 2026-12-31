@@ -133,6 +133,22 @@ func (m *ConfigManager) RemoveNode(name string) error {
 	return fmt.Errorf("node %q not found", name)
 }
 
+// UpdateNodeLabels replaces a node's labels, persists.
+func (m *ConfigManager) UpdateNodeLabels(name string, labels map[string]string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i, n := range m.config.Nodes {
+		if n.Name == name {
+			if labels == nil {
+				labels = map[string]string{}
+			}
+			m.config.Nodes[i].Labels = labels
+			return m.saveLocked()
+		}
+	}
+	return fmt.Errorf("node %q not found", name)
+}
+
 // UpdateGroup replaces the groups list, persists.
 func (m *ConfigManager) UpdateGroups(groups []GroupConfig) error {
 	m.mu.Lock()

@@ -11,15 +11,16 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// nodePattern bounds node names to URL-safe identifiers: they appear as path
-// segments in the console API and UI, so they must never carry separators.
-var nodePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+// nodePattern bounds node/group names to URL-safe identifiers: they appear
+// as path segments in the console API and UI. Uppercase allowed (group names
+// like "LLM-Train" are business labels, not hostnames).
+var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 const (
 	defaultListen         = ":19324"
-	defaultInterval       = 15 * time.Second
+	defaultInterval       = 30 * time.Second
 	defaultTimeout        = 5 * time.Second
-	defaultOfflineAfter   = 45 * time.Second
+	defaultOfflineAfter   = 60 * time.Second
 	defaultMaxConcurrency = 16
 	defaultDataDir        = "/var/lib/catmonitor-console"
 	defaultThreshold      = 60
@@ -28,8 +29,8 @@ const (
 	// eventRingCap is the in-memory recent-events ring served by
 	// GET /api/v1/events.
 	eventRingCap = 500
-	// scoreHistoryCap is the per-node health-score ring (240 points ≈ 1h at
-	// the default 15s poll), reserved for Phase 1 trend charts.
+	// scoreHistoryCap is the per-node health-score ring (240 points ≈ 2h at
+	// the default 30s poll), reserved for Phase 1 trend charts.
 	scoreHistoryCap = 240
 	// failLimit is the consecutive-failure count that transitions a node to
 	// offline (the time-based offline_after may fire earlier).

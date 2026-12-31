@@ -434,6 +434,23 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 .btn-danger:hover { background: var(--crit-soft); }
 
+/* Small buttons in table rows */
+.btn-sm { padding: 3px 10px; font-size: var(--fs-12); }
+
+.table-actions { display: inline-flex; gap: var(--sp-1); }
+
+/* Label edit rows (settings page) */
+.label-edit-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+}
+
+.label-edit-row .label-key { width: 140px; flex-shrink: 0; }
+.label-edit-row .label-value { flex: 1; }
+.label-edit-row .btn-sm { flex-shrink: 0; padding: 4px 10px; }
+
 /* Chip-based multi-select for group member nodes. */
 .form-field-chips { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
 
@@ -537,6 +554,11 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 
 /* Time range bar above the component charts (实时/1h/24h/3d). */
 .range-bar { margin-bottom: var(--sp-3); margin-top: var(--sp-2); }
+
+/* Node filter chips in the group comparison section. */
+.compare-node-bar { margin-bottom: var(--sp-3); margin-top: var(--sp-1); align-items: center; }
+.compare-node-bar .muted { font-size: var(--fs-12); white-space: nowrap; margin-right: var(--sp-1); }
+.compare-node-bar .form-field-chips { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
 
 /* AI chat panel (floating dialog from sidebar). */
 .ai-chat-panel {

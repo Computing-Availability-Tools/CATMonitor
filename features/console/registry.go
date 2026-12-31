@@ -161,6 +161,18 @@ func (r *Registry) RemoveNode(name string) {
 	delete(r.nodes, name)
 }
 
+// UpdateNodeLabels replaces a node's labels in memory (hot update from web).
+func (r *Registry) UpdateNodeLabels(name string, labels map[string]string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n, ok := r.nodes[name]; ok {
+		if labels == nil {
+			labels = map[string]string{}
+		}
+		n.Config.Labels = labels
+	}
+}
+
 // AnySuccess reports whether at least one node has been pulled successfully
 // once (console readiness).
 func (r *Registry) AnySuccess() bool {

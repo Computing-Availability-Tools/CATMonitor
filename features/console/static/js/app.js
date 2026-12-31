@@ -417,12 +417,249 @@ const app = (() => {
     return { refresh };
   }
 
+  /* Shared form builders (used by pageNodes / pageGroups). --------------------- */
+
+  function buildEditLabelsForm(node, onSave) {
+    const form = ui.el("div", "config-form");
+    ui.append(form, ui.el("label", "form-label", `编辑 ${node.name} 的标签`));
+    const labelRows = ui.el("div");
+    const entries = Object.entries(node.labels || {});
+    const addLabelRow = (key = "", value = "") => {
+      const row = ui.el("div", "label-edit-row");
+      const keyInput = ui.el("input", "form-input label-key");
+      keyInput.type = "text"; keyInput.placeholder = "键名"; keyInput.value = key;
+      const valInput = ui.el("input", "form-input label-value");
+      valInput.type = "text"; valInput.placeholder = "值"; valInput.value = value;
+      const rmBtn = ui.el("button", "btn-danger btn-sm", "×");
+      rmBtn.addEventListener("click", () => row.remove());
+      ui.append(row, keyInput, valInput, rmBtn);
+      ui.append(labelRows, row);
+    };
+    if (entries.length === 0) addLabelRow();
+    else for (const [k, v] of entries) addLabelRow(k, v);
+    ui.append(form, labelRows);
+    const addLabelBtn = ui.el("button", "btn-secondary btn-sm", "+ 添加标签");
+    addLabelBtn.addEventListener("click", () => addLabelRow());
+    ui.append(form, addLabelBtn);
+    const actions = ui.el("div", "form-actions");
+    const submit = ui.el("button", "btn-primary", "保存");
+    submit.addEventListener("click", async () => {
+      const labels = {};
+      for (const row of labelRows.querySelectorAll(".label-edit-row")) {
+        const key = row.querySelector(".label-key").value.trim();
+        const value = row.querySelector(".label-value").value.trim();
+        if (key) labels[key] = value;
+      }
+      try {
+        const resp = await fetch(`/api/v1/nodes/${encodeURIComponent(node.name)}/labels`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ labels }),
+        });
+        if (resp.ok) { onSave(); }
+        else { const b = await resp.json(); alert(`保存失败:${b.error || resp.statusText}`); }
+      } catch (e) { alert(`保存失败:${e.message}`); }
+    });
+    const cancel = ui.el("button", "btn-secondary", "取消");
+    cancel.addEventListener("click", () => onSave());
+    ui.append(actions, submit, cancel);
+    ui.append(form, actions);
+    return form;
+  }
+
+  function buildAddNodeForm(onSave, onCancel) {
+    const form = ui.el("div", "config-form");
+    const fields = [
+      { id: "nodeName", label: "节点名称", placeholder: "node-01", required: true },
+      { id: "nodeAddr", label: "节点地址", placeholder: "10.0.0.1:19325", required: true },
+      { id: "nodeLabels", label: "标签(JSON)", placeholder: '{"cluster":"train-a"}', required: false },
+    ];
+    for (const f of fields) {
+      const wrap = ui.el("div", "form-field");
+      ui.append(wrap, ui.el("label", "form-label", f.label));
+      const input = ui.el("input", "form-input");
+      input.type = "text"; input.placeholder = f.placeholder; input.id = f.id;
+      if (f.required) input.required = true;
+      ui.append(wrap, input);
+      ui.append(form, wrap);
+    }
+    const actions = ui.el("div", "form-actions");
+    const submit = ui.el("button", "btn-primary", "确认添加");
+    submit.addEventListener("click", async () => {
+      const name = document.getElementById("nodeName").value.trim();
+      const addr = document.getElementById("nodeAddr").value.trim();
+      const labelsRaw = document.getElementById("nodeLabels").value.trim();
+      let labels = {};
+      if (labelsRaw) { try { labels = JSON.parse(labelsRaw); } catch { labels = {}; } }
+      try {
+        const resp = await fetch("/api/v1/nodes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, addr, labels }),
+        });
+        if (resp.ok) { onSave(); }
+        else { const b = await resp.json(); alert(`添加失败:${b.error || resp.statusText}`); }
+      } catch (e) { alert(`添加失败:${e.message}`); }
+    });
+    const cancel = ui.el("button", "btn-secondary", "取消");
+    cancel.addEventListener("click", onCancel);
+    ui.append(actions, submit, cancel);
+    ui.append(form, actions);
+    return form;
+  }
+
+  function buildAddGroupForm(onSave, onCancel, config) {
+    const form = ui.el("div", "config-form");
+    const fields = [
+      { id: "groupName", label: "分组名称", placeholder: "LLM-Train", required: true },
+      { id: "groupDesc", label: "描述", placeholder: "大模型训练集群", required: false },
+    ];
+    for (const f of fields) {
+      const wrap = ui.el("div", "form-field");
+      ui.append(wrap, ui.el("label", "form-label", f.label));
+      const input = ui.el("input", "form-input");
+      input.type = "text"; input.placeholder = f.placeholder; input.id = f.id;
+      if (f.required) input.required = true;
+      ui.append(wrap, input);
+      ui.append(form, wrap);
+    }
+    // Member nodes: chip multi-select
+    const selectedNodes = new Set();
+    const nodeCardSelections = {};
+    const nodesWrap = ui.el("div", "form-field");
+    ui.append(nodesWrap, ui.el("label", "form-label", `成员节点(已选 0 台)`));
+    const chipsWrap = ui.el("div", "form-field-chips");
+    const nodes = (config && config.nodes) || [];
+    if (nodes.length === 0) {
+      ui.append(chipsWrap, ui.el("span", "muted", "暂无可用节点,请先在节点页添加"));
+    } else {
+      const label = nodesWrap.querySelector(".form-label");
+      for (const node of nodes) {
+        const chip = ui.el("button", "chip-toggle");
+        chip.type = "button";
+        chip.textContent = node.name;
+        chip.addEventListener("click", () => {
+          if (selectedNodes.has(node.name)) {
+            selectedNodes.delete(node.name);
+            delete nodeCardSelections[node.name];
+            chip.classList.remove("active");
+          } else {
+            selectedNodes.add(node.name);
+            nodeCardSelections[node.name] = new Set();
+            chip.classList.add("active");
+          }
+          label.textContent = `成员节点(已选 ${selectedNodes.size} 台)`;
+          renderNodeCardRows();
+        });
+        ui.append(chipsWrap, chip);
+      }
+    }
+    ui.append(nodesWrap, chipsWrap);
+    ui.append(form, nodesWrap);
+    // Per-node card assignment
+    const cardRowsWrap = ui.el("div", "form-field");
+    ui.append(form, cardRowsWrap);
+    let cardRenderToken = 0;
+    const nodeCardCache = {};
+    async function fetchNodeCards(nodeName) {
+      if (nodeCardCache[nodeName]) return nodeCardCache[nodeName];
+      try {
+        const comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/npu`);
+        const ids = new Set();
+        for (const m of comp.metrics || []) {
+          const nid = (m.labels || {}).npu_id;
+          if (nid == null || nid === "") continue;
+          const cid = (m.labels || {}).chip_id;
+          ids.add(cid != null && cid !== "" ? `${nid}/${cid}` : String(nid));
+        }
+        const sorted = [...ids].sort((a, b) => {
+          const [na, ca] = a.split("/").map(Number);
+          const [nb, cb] = b.split("/").map(Number);
+          if (na !== nb) return na - nb;
+          return (ca || 0) - (cb || 0);
+        });
+        nodeCardCache[nodeName] = sorted;
+        return sorted;
+      } catch { nodeCardCache[nodeName] = null; return null; }
+    }
+    async function renderNodeCardRows() {
+      const token = ++cardRenderToken;
+      ui.clear(cardRowsWrap);
+      if (selectedNodes.size === 0) return;
+      const hint = ui.el("label", "form-label", "每台节点的卡(留空 = 该节点全部卡)");
+      ui.append(cardRowsWrap, hint);
+      for (const nodeName of selectedNodes) {
+        if (token !== cardRenderToken) return;
+        const row = ui.el("div", "node-card-row");
+        ui.append(row, ui.el("span", "node-card-label", nodeName + ":"));
+        const chips = ui.el("div", "form-field-chips");
+        ui.append(chips, ui.el("span", "muted", "获取卡信息..."));
+        ui.append(row, chips);
+        ui.append(cardRowsWrap, row);
+        const cards = await fetchNodeCards(nodeName);
+        if (token !== cardRenderToken) return;
+        ui.clear(chips);
+        if (!cards || cards.length === 0) {
+          ui.append(chips, ui.el("span", "muted", "无 NPU 数据"));
+        } else {
+          for (const cid of cards) {
+            const chip = ui.el("button", "chip-toggle");
+            chip.type = "button"; chip.textContent = cid;
+            chip.dataset.nodeName = nodeName; chip.dataset.cardId = cid;
+            if (nodeCardSelections[nodeName] && nodeCardSelections[nodeName].has(cid)) {
+              chip.classList.add("active");
+            }
+            chip.addEventListener("click", () => {
+              const sel = nodeCardSelections[nodeName] || (nodeCardSelections[nodeName] = new Set());
+              if (sel.has(cid)) { sel.delete(cid); chip.classList.remove("active"); }
+              else { sel.add(cid); chip.classList.add("active"); }
+            });
+            ui.append(chips, chip);
+          }
+        }
+      }
+    }
+    const actions = ui.el("div", "form-actions");
+    const submit = ui.el("button", "btn-primary", "确认添加");
+    submit.addEventListener("click", async () => {
+      const name = document.getElementById("groupName").value.trim();
+      const description = document.getElementById("groupDesc").value.trim();
+      const nodesList = [...selectedNodes];
+      const nodeCards = {};
+      for (const [nodeName, cards] of Object.entries(nodeCardSelections)) {
+        if (cards.size > 0) nodeCards[nodeName] = [...cards];
+      }
+      try {
+        const resp = await fetch("/api/v1/groups", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, description, nodes: nodesList, node_cards: Object.keys(nodeCards).length > 0 ? nodeCards : undefined }),
+        });
+        if (resp.ok) { onSave(); }
+        else { const b = await resp.json(); alert(`添加失败:${b.error || resp.statusText}`); }
+      } catch (e) { alert(`添加失败:${e.message}`); }
+    });
+    const cancel = ui.el("button", "btn-secondary", "取消");
+    cancel.addEventListener("click", onCancel);
+    ui.append(actions, submit, cancel);
+    ui.append(form, actions);
+    return form;
+  }
+
   /* Nodes: dense sortable table view. ------------------------------------------- */
 
   function pageNodes() {
     const root = content();
-    const state = { sortBy: "score", sortDesc: true };
+    const state = { sortBy: "score", sortDesc: true, addingNode: false, editingLabelsNode: null, config: null };
     let lastData = null;
+    const canManage = () => authState && authState.enabled && authState.authenticated;
+
+    async function fetchConfig() {
+      try {
+        const data = await API.getJSON("/api/v1/config");
+        state.config = data;
+      } catch { state.config = null; }
+    }
 
     function render() {
       ui.clear(root);
@@ -434,17 +671,37 @@ const app = (() => {
         if (typeof va === "string") return state.sortDesc ? vb.localeCompare(va) : va.localeCompare(vb);
         return state.sortDesc ? vb - va : va - vb;
       });
+      const columns = [
+        { key: "name", label: "节点", clickable: true },
+        { key: "status", label: "状态", render: (v) => ui.statusBadge(v) },
+        { key: "score", label: "健康分", align: "right" },
+        { key: "grade", label: "等级", render: (v) => gradeBadge(v) },
+        { key: "server_type", label: "类型", render: (v) => ui.el("span", "muted", serverTypeLabel(v)) },
+        { key: "labels", label: "标签", render: (v) => labelsChips(v) },
+        { key: "staleness_ms", label: "新鲜度", align: "right", render: (v) => ui.el("span", "muted", fmt.ago(v)) },
+        { key: "web_url", label: "Web", render: (v) => v ? webLink(v) : ui.el("span", "muted", "—") },
+      ];
+      // Management column (only for authenticated users).
+      if (canManage()) {
+        columns.push({ key: "_actions", label: "操作", render: (v, row) => {
+          const wrap = ui.el("span", "table-actions");
+          const editBtn = ui.el("button", "btn-secondary btn-sm", "编辑标签");
+          editBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            state.editingLabelsNode = row.name;
+            fetchConfig().then(render);
+          });
+          const delBtn = ui.el("button", "btn-danger btn-sm", "删除");
+          delBtn.addEventListener("click", (e) => {
+            e.stopPropagation();
+            removeNode(row.name);
+          });
+          ui.append(wrap, editBtn, delBtn);
+          return wrap;
+        }});
+      }
       const table = ui.dataTable({
-        columns: [
-          { key: "name", label: "节点", clickable: true },
-          { key: "status", label: "状态", render: (v) => ui.statusBadge(v) },
-          { key: "score", label: "健康分", align: "right" },
-          { key: "grade", label: "等级", render: (v) => gradeBadge(v) },
-          { key: "server_type", label: "类型", render: (v) => ui.el("span", "muted", serverTypeLabel(v)) },
-          { key: "labels", label: "标签", render: (v) => labelsChips(v) },
-          { key: "staleness_ms", label: "新鲜度", align: "right", render: (v) => ui.el("span", "muted", fmt.ago(v)) },
-          { key: "web_url", label: "Web", render: (v) => v ? webLink(v) : ui.el("span", "muted", "—") },
-        ],
+        columns,
         rows,
         sortBy: state.sortBy,
         sortDesc: state.sortDesc,
@@ -456,9 +713,54 @@ const app = (() => {
         onRowClick: (row) => { location.hash = `#/node/${encodeURIComponent(row.name)}`; },
       });
       root.appendChild(table);
+
+      // Label edit form (below table, when editing).
+      if (state.editingLabelsNode && state.config) {
+        const node = (state.config.nodes || []).find((n) => n.name === state.editingLabelsNode);
+        if (node) {
+          const formSection = ui.el("div", "section");
+          ui.append(formSection, sectionTitle("编辑标签", node.name));
+          ui.append(formSection, buildEditLabelsForm(node, () => {
+            state.editingLabelsNode = null;
+            refresh();
+          }));
+          root.appendChild(formSection);
+        }
+      }
+
+      // Add node form (below table, when adding).
+      if (state.addingNode) {
+        const formSection = ui.el("div", "section");
+        ui.append(formSection, sectionTitle("添加节点"));
+        ui.append(formSection, buildAddNodeForm(() => {
+          state.addingNode = false;
+          refresh();
+        }, () => {
+          state.addingNode = false;
+          render();
+        }));
+        root.appendChild(formSection);
+      } else if (canManage()) {
+        const addBtn = ui.el("button", "btn-primary", "+ 添加节点");
+        addBtn.addEventListener("click", () => { state.addingNode = true; render(); });
+        const wrap = ui.el("div", "form-actions");
+        wrap.appendChild(addBtn);
+        root.appendChild(wrap);
+      }
+    }
+
+    async function removeNode(name) {
+      if (!confirm(`确定删除节点 ${name}?`)) return;
+      try {
+        const resp = await fetch(`/api/v1/nodes/${encodeURIComponent(name)}`, { method: "DELETE" });
+        if (resp.ok) { await refresh(); }
+        else { const b = await resp.json(); alert(`删除失败:${b.error || resp.statusText}`); }
+      } catch (e) { alert(`删除失败:${e.message}`); }
     }
 
     async function refresh() {
+      // Skip re-render when forms are open (prevent wiping user input).
+      if (state.addingNode || state.editingLabelsNode) return;
       try {
         lastData = await API.getJSON("/api/v1/overview");
         render();
@@ -481,7 +783,7 @@ const app = (() => {
     // filters: per-chart device filter value (baseKey -> "all" | "c:<card>"
     // | "s:<card>.<chip>") — each chart filters independently.
     const state = { component: null, compCache: {}, historyCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime", chartAreaEl: null, chartAreaFor: null };
-    const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
+    const COMPONENTS = ["cpu", "memory", "disk", "npu", "gpu", "network", "chassis"];
 
     async function refresh() {
       let detail;
@@ -606,10 +908,17 @@ const app = (() => {
       ui.append(grid, panel, dedCard);
       root.appendChild(grid);
 
-      // Per-component scores.
+      // Per-component scores (sorted by fixed COMPONENTS order).
       const compRows = Object.entries(snap.health.components || {}).map(([comp, cs]) => ({
         component: comp, score: cs.score, max: cs.max, deductions: (cs.deductions || []).length,
-      }));
+      })).sort((a, b) => {
+        const ia = COMPONENTS.indexOf(a.component);
+        const ib = COMPONENTS.indexOf(b.component);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.component.localeCompare(b.component);
+      });
       if (compRows.length) {
         const compSection = ui.el("div", "section");
         ui.append(compSection, sectionTitle("部件得分", "满分为各部件权重"));
@@ -638,7 +947,14 @@ const app = (() => {
           { key: "interval", label: "周期" },
           { key: "enabled", label: "启用", render: (v) => ui.el("span", v ? "badge ok" : "badge off", v ? "是" : "否") },
         ],
-        rows: snap.collectors,
+        rows: [...(snap.collectors || [])].sort((a, b) => {
+          const ia = COMPONENTS.indexOf(a.component);
+          const ib = COMPONENTS.indexOf(b.component);
+          if (ia >= 0 && ib >= 0) return ia - ib;
+          if (ia >= 0) return -1;
+          if (ib >= 0) return 1;
+          return a.component.localeCompare(b.component);
+        }),
       }));
       root.appendChild(collSection);
 
@@ -669,9 +985,10 @@ const app = (() => {
         const rangeBar = ui.el("div", "toolbar range-bar");
         const RANGE_OPTS = [
           { value: "realtime", label: "实时" },
-          { value: "1h", label: "最近 1h" },
-          { value: "24h", label: "最近 24h" },
-          { value: "72h", label: "最近 3d" },
+          { value: "5m", label: "最近 5分钟" },
+          { value: "10m", label: "最近 10分钟" },
+          { value: "30m", label: "最近 30分钟" },
+          { value: "60m", label: "最近 60分钟" },
         ];
         ui.append(rangeBar, ui.filterGroup(
           RANGE_OPTS,
@@ -740,12 +1057,17 @@ const app = (() => {
 
     async function loadComponentChart(area, snap, offline) {
       const component = state.component;
-      const intervalMs = (snap.intervals_ms || {})[component] || 3000;
+      const daemonIntervalMs = (snap.intervals_ms || {})[component] || 3000;
       if (offline) {
         ui.clear(area);
         ui.append(area, ui.banner("节点离线,部件指标不可按需加载", false));
         return;
       }
+
+      // The effective interval for TrendTracker data — the component API
+      // returns trend_interval_ms (history recorder's cadence); fall back
+      // to the daemon's interval for non-trend paths.
+      const effectiveIntervalMs = (comp) => (comp && comp.trend_interval_ms) || daemonIntervalMs;
 
       // 1) Render synchronously from the cached fetch — UNLESS the charts
       //    were preserved across the 10s re-render (they're already alive
@@ -754,7 +1076,7 @@ const app = (() => {
       const cached = state.compCache[component];
       if (state.chartCtrls.length === 0) {
         if (cached) {
-          renderCharts(area, cached, intervalMs);
+          renderCharts(area, cached, effectiveIntervalMs(cached));
         } else {
           ui.clear(area);
           ui.append(area, ui.skeleton("chart"));
@@ -804,7 +1126,7 @@ const app = (() => {
         // changed level selection (card dropped / reappeared) falls back to
         // a rebuild below.
         let fits = true;
-        const fresh = historyToSeries(comp, intervalMs);
+        const fresh = historyToSeries(comp, effectiveIntervalMs(comp));
         const nextByChart = state.chartCtrls.map((entry) => {
           const entries = fresh.filter((s) => s.baseKey === entry.key);
           const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all", ifaceStatus, component);
@@ -822,7 +1144,7 @@ const app = (() => {
           return;
         }
       }
-      renderCharts(area, comp, intervalMs);
+      renderCharts(area, comp, effectiveIntervalMs(comp));
     }
 
     // Load history data (1h/24h/3d) from the history files and render
@@ -933,7 +1255,7 @@ const app = (() => {
         return a.localeCompare(b);
       });
 
-      const rangeLabel = timeRange === "1h" ? "最近 1 小时" : timeRange === "24h" ? "最近 24 小时" : "最近 3 天";
+      const rangeLabel = { "5m": "最近 5 分钟", "10m": "最近 10 分钟", "30m": "最近 30 分钟", "60m": "最近 60 分钟" }[timeRange] || timeRange;
       const grid = ui.el("div", "chart-grid");
       for (const baseKey of orderedKeys) {
         const entries = groups.get(baseKey);
@@ -1280,8 +1602,18 @@ const app = (() => {
 
   function pageGroups() {
     const root = content();
+    const state = { addingGroup: false, config: null, groups: null };
+    const canManage = () => authState && authState.enabled && authState.authenticated;
+
+    async function fetchConfig() {
+      try {
+        const data = await API.getJSON("/api/v1/config");
+        state.config = data;
+      } catch { state.config = null; }
+    }
 
     async function refresh() {
+      if (state.addingGroup) return; // guard: don't wipe form during auto-refresh
       let data;
       try {
         data = await API.getJSON("/api/v1/groups");
@@ -1289,14 +1621,86 @@ const app = (() => {
         renderError(err);
         return;
       }
-      const groups = data.groups || [];
+      state.groups = data.groups || [];
+      render();
+    }
+
+    function render() {
+      const groups = state.groups || [];
       ui.clear(root);
-      if (!groups.length) {
-        ui.append(root, ui.empty("尚未配置分组(console.yaml 的 groups 段)"));
+      if (!groups.length && !canManage()) {
+        ui.append(root, ui.empty("尚未配置分组"));
         return;
       }
       ui.append(root, sectionTitle("业务分组", `${groups.length} 个`));
-      ui.append(root, ui.groupGrid(groups));
+
+      if (groups.length) {
+        const grid = ui.el("div", "group-grid");
+        for (const g of groups) {
+          const card = ui.el("div", "group-card");
+          const head = ui.el("div", "group-card-head");
+          ui.append(head, ui.el("span", "group-name", g.name));
+          if (g.description) ui.append(head, ui.el("span", "group-desc", g.description));
+          ui.append(card, head);
+          const stats = ui.el("div", "group-stats");
+          const online = ui.el("span", "group-stat");
+          online.dataset.online = g.nodes_online === g.nodes_total;
+          ui.append(online, ui.el("strong", null, `${g.nodes_online}/${g.nodes_total}`), ui.el("span", null, " 在线"));
+          ui.append(stats, online);
+          if (g.avg_score != null) {
+            const score = ui.el("span", "group-stat");
+            score.dataset.grade = g.avg_score >= 90 ? "Excellent" : g.avg_score >= 75 ? "Good" : g.avg_score >= 60 ? "Warning" : "Critical";
+            ui.append(score, ui.el("strong", null, String(Math.round(g.avg_score))), ui.el("span", null, " 分"));
+            ui.append(stats, score);
+          }
+          ui.append(card, stats);
+          card.style.cursor = "pointer";
+          card.addEventListener("click", () => {
+            location.hash = `#/group/${encodeURIComponent(g.name)}`;
+          });
+          // Delete button (authenticated only).
+          if (canManage()) {
+            const actions = ui.el("div", "form-actions");
+            const del = ui.el("button", "btn-danger btn-sm", "删除");
+            del.addEventListener("click", (e) => {
+              e.stopPropagation();
+              if (!confirm(`确定删除分组 ${g.name}?`)) return;
+              fetch(`/api/v1/groups/${encodeURIComponent(g.name)}`, { method: "DELETE" })
+                .then((r) => { if (r.ok) refresh(); else r.json().then((b) => alert(`删除失败:${b.error}`)); })
+                .catch((e) => alert(`删除失败:${e.message}`));
+            });
+            ui.append(actions, del);
+            ui.append(card, actions);
+          }
+          ui.append(grid, card);
+        }
+        ui.append(root, grid);
+      } else if (canManage()) {
+        ui.append(root, ui.empty("尚未配置分组,点击下方添加"));
+      }
+
+      // Add group form (when adding).
+      if (state.addingGroup && state.config) {
+        const formSection = ui.el("div", "section");
+        ui.append(formSection, sectionTitle("添加分组"));
+        ui.append(formSection, buildAddGroupForm(() => {
+          state.addingGroup = false;
+          refresh();
+        }, () => {
+          state.addingGroup = false;
+          render();
+        }, state.config));
+        root.appendChild(formSection);
+      } else if (canManage()) {
+        const addBtn = ui.el("button", "btn-primary", "+ 添加分组");
+        addBtn.addEventListener("click", () => {
+          state.addingGroup = true;
+          fetchConfig().then(() => render());
+        });
+        const wrap = ui.el("div", "form-actions");
+        wrap.appendChild(addBtn);
+        root.appendChild(wrap);
+      }
     }
 
     root.appendChild(ui.skeleton());
@@ -1334,11 +1738,11 @@ const app = (() => {
     const root = content();
     const state = {
       compareMetric: "npu_temperature",
-      compareDuration: "1h",
-      compareCardFilter: null,   // null = all cards, "2"/"5"... = specific card
-      compareCache: null,     // last fetched comparison data
-      compareChart: null,     // chart controller for in-place update
-      compareSectionEl: null, // DOM element for comparison section
+      compareDuration: "5m",
+      compareNodeFilter: new Set(),  // empty = all nodes
+      compareCache: null,
+      compareChart: null,
+      compareSectionEl: null,
     };
 
     const COMPARE_METRICS = [
@@ -1360,29 +1764,20 @@ const app = (() => {
         return;
       }
       render(g);
-      // Background-fetch comparison data, then update chart in place
       fetchCompareInBackground(g);
     }
 
     function render(g) {
-      // Preserve scroll position across the full re-render.
       const main = document.getElementById("main");
       const scrollTop = main ? main.scrollTop : 0;
-
-      if (state.compareChart) {
-        state.compareChart.destroy();
-        state.compareChart = null;
-      }
-
+      if (state.compareChart) { state.compareChart.destroy(); state.compareChart = null; }
       ui.clear(root);
 
-      // Header
       const header = ui.el("div", "detail-header");
       ui.append(header, ui.el("h2", null, g.name));
       if (g.description) ui.append(header, ui.el("span", "muted", g.description));
       root.appendChild(header);
 
-      // Group KPI cards
       const kpis = [
         { label: "在线节点", value: `${g.nodes_online}/${g.nodes_total}`, sub: g.nodes_total > 0 ? `比例 ${Math.round(g.nodes_online / g.nodes_total * 100)}%` : "" },
         { label: "平均健康分", value: g.avg_score == null ? "—" : Math.round(g.avg_score), crit: false },
@@ -1391,7 +1786,6 @@ const app = (() => {
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
-      // Member nodes (quick overview before the analysis section)
       const membersSection = ui.el("div", "section");
       ui.append(membersSection, sectionTitle("成员节点", `${g.member_nodes.length} 台`));
       if (g.member_nodes.length) {
@@ -1401,90 +1795,105 @@ const app = (() => {
       }
       root.appendChild(membersSection);
 
-      // Node comparison: analysis section, placed after the overview
-      // (KPI → member cards → comparison), same as node detail's
-      // (health → tables → charts).
       renderCompareSection(g, state.compareCache);
-
-      // Restore scroll position
       if (main) main.scrollTop = scrollTop;
+    }
+
+    // Group series by node and compute per-node average at each timestamp.
+    // The node_cards config is respected by the backend (only configured
+    // cards are returned), so the average covers exactly those cards.
+    function averageSeriesByNode(series, nodeFilter) {
+      const nodeGroups = {};
+      for (const s of series) {
+        const colon = s.label.lastIndexOf(":");
+        const nodeName = colon >= 0 ? s.label.slice(0, colon) : s.label;
+        if (nodeFilter && nodeFilter.size > 0 && !nodeFilter.has(nodeName)) continue;
+        if (!nodeGroups[nodeName]) nodeGroups[nodeName] = [];
+        nodeGroups[nodeName].push(s);
+      }
+      const result = [];
+      for (const [nodeName, nodeSeries] of Object.entries(nodeGroups)) {
+        const tsMap = new Map();
+        for (const s of nodeSeries) {
+          for (const p of s.points) {
+            if (!tsMap.has(p[0])) tsMap.set(p[0], []);
+            tsMap.get(p[0]).push(p[1]);
+          }
+        }
+        const avgPoints = [...tsMap.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([ts, values]) => [ts, values.reduce((a, b) => a + b, 0) / values.length]);
+        result.push({ label: `${nodeName}(平均)`, points: avgPoints });
+      }
+      return result;
     }
 
     function renderCompareSection(g, cachedData) {
       const section = ui.el("div", "section");
-      ui.append(section, sectionTitle("节点对比", "同一指标跨节点叠加"));
+      ui.append(section, sectionTitle("节点对比", "各节点多卡取平均值"));
 
-      // Controls
+      // Controls: metric + duration
       const controls = ui.el("div", "toolbar");
       const metricSel = document.createElement("select");
       metricSel.className = "chart-select";
       for (const m of COMPARE_METRICS) {
         const opt = document.createElement("option");
-        opt.value = m.key;
-        opt.textContent = m.label;
+        opt.value = m.key; opt.textContent = m.label;
         if (m.key === state.compareMetric) opt.selected = true;
         metricSel.appendChild(opt);
       }
       metricSel.addEventListener("change", () => {
         state.compareMetric = metricSel.value;
-        state.compareCache = null; // invalidate: different metric
-        state.compareChart = null;
+        state.compareCache = null; state.compareChart = null;
         refresh();
       });
 
       const durSel = document.createElement("select");
       durSel.className = "chart-select";
-      for (const d of [{ v: "1h", l: "最近 1h" }, { v: "24h", l: "最近 24h" }, { v: "72h", l: "最近 3d" }]) {
+      for (const d of [
+        { v: "5m", l: "最近 5分钟" }, { v: "10m", l: "最近 10分钟" },
+        { v: "30m", l: "最近 30分钟" }, { v: "60m", l: "最近 60分钟" },
+      ]) {
         const opt = document.createElement("option");
-        opt.value = d.v;
-        opt.textContent = d.l;
+        opt.value = d.v; opt.textContent = d.l;
         if (d.v === state.compareDuration) opt.selected = true;
         durSel.appendChild(opt);
       }
       durSel.addEventListener("change", () => {
         state.compareDuration = durSel.value;
-        state.compareCache = null; // invalidate: different duration
-        state.compareChart = null;
+        state.compareCache = null; state.compareChart = null;
         refresh();
       });
-
-      // Card filter dropdown: "全部" + unique card IDs from comparison data.
-      const cardSel = document.createElement("select");
-      cardSel.className = "chart-select";
-      const allCardsOpt = document.createElement("option");
-      allCardsOpt.value = "";
-      allCardsOpt.textContent = "全部卡";
-      if (!state.compareCardFilter) allCardsOpt.selected = true;
-      cardSel.appendChild(allCardsOpt);
-      if (cachedData && cachedData.series) {
-        const cardIDs = new Set();
-        for (const s of cachedData.series) {
-          const colon = s.label.lastIndexOf(":");
-          if (colon >= 0) cardIDs.add(s.label.slice(colon + 1));
-        }
-        for (const cid of [...cardIDs].sort((a, b) => parseInt(a) - parseInt(b))) {
-          const opt = document.createElement("option");
-          opt.value = cid;
-          opt.textContent = `卡 ${cid}`;
-          if (state.compareCardFilter === cid) opt.selected = true;
-          cardSel.appendChild(opt);
-        }
-      }
-      cardSel.addEventListener("change", () => {
-        state.compareCardFilter = cardSel.value || null;
-        // Remove the old comparison section before re-rendering to avoid
-        // a duplicate (old section left in DOM + new one appended).
-        if (state.compareSectionEl && state.compareSectionEl.isConnected) {
-          state.compareSectionEl.remove();
-        }
-        renderCompareSection(g, state.compareCache);
-        fetchCompareInBackground(g);
-      });
-
-      ui.append(controls, metricSel, durSel, cardSel);
+      ui.append(controls, metricSel, durSel);
       ui.append(section, controls);
 
-      // Render chart from cached data synchronously, or show skeleton
+      // Node filter chips (multi-select; empty = all)
+      const nodeChipsBar = ui.el("div", "toolbar compare-node-bar");
+      const nodeChips = ui.el("div", "form-field-chips");
+      const nodeChipsLabel = ui.el("span", "muted", "节点筛选: ");
+      for (const node of g.member_nodes) {
+        const chip = ui.el("button", "chip-toggle");
+        chip.type = "button"; chip.textContent = node.name;
+        // Default: all active (empty filter = show all)
+        if (state.compareNodeFilter.size === 0 || state.compareNodeFilter.has(node.name)) {
+          chip.classList.add("active");
+        }
+        chip.addEventListener("click", () => {
+          if (state.compareNodeFilter.has(node.name)) {
+            state.compareNodeFilter.delete(node.name);
+            chip.classList.remove("active");
+          } else {
+            state.compareNodeFilter.add(node.name);
+            chip.classList.add("active");
+          }
+          reRenderCompareChart(g);
+        });
+        ui.append(nodeChips, chip);
+      }
+      ui.append(nodeChipsBar, nodeChipsLabel, nodeChips);
+      ui.append(section, nodeChipsBar);
+
+      // Render chart from cached data synchronously
       if (cachedData && cachedData.series && cachedData.series.length > 0) {
         state.compareChart = renderCompareChart(section, cachedData);
       } else if (cachedData) {
@@ -1497,6 +1906,19 @@ const app = (() => {
       root.appendChild(section);
     }
 
+    function reRenderCompareChart(g) {
+      // Re-render just the chart within the existing section
+      if (state.compareSectionEl && state.compareSectionEl.isConnected) {
+        const shell = state.compareSectionEl.querySelector(".chart-shell");
+        if (shell) shell.remove();
+        const empty = state.compareSectionEl.querySelector(".empty-state");
+        if (empty) empty.remove();
+        if (state.compareCache && state.compareCache.series) {
+          state.compareChart = renderCompareChart(state.compareSectionEl, state.compareCache);
+        }
+      }
+    }
+
     async function fetchCompareInBackground(g) {
       const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
       if (!metricDef) return;
@@ -1504,31 +1926,12 @@ const app = (() => {
         const data = await API.getJSON(
           `/api/v1/groups/${encodeURIComponent(name)}/compare?component=${metricDef.component}&metric=${metricDef.metric}&duration=${state.compareDuration}`);
         state.compareCache = data;
-        // Update the chart in place if the section element is still in DOM
         if (state.compareSectionEl && state.compareSectionEl.isConnected) {
-          if (state.compareChart) {
-            // Apply the card filter before comparing counts and updating,
-            // so the setData path stays consistent with the rendered chart.
-            const filtered = state.compareCardFilter
-              ? data.series.filter((s) => {
-                  const colon = s.label.lastIndexOf(":");
-                  return colon >= 0 && s.label.slice(colon + 1) === state.compareCardFilter;
-                })
-              : data.series;
-            const uplotSeries = filtered.map((s) => ({
-              label: s.label,
-              points: s.points.map((p) => [p[0], p[1]]),
-            }));
-            if (uplotSeries.length === state.compareChart._seriesCount) {
-              state.compareChart.setData(uplotSeries);
-              return;
-            }
-          }
-          // Series count changed → full re-render of the section
+          // Full re-render (node filter or avg might change series count)
           render(g);
         }
       } catch (err) {
-        // silent: keep cached data, try again on next tick
+        // silent
       }
     }
 
@@ -1536,24 +1939,19 @@ const app = (() => {
       const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
       const shell = ui.el("div", "chart-shell");
       ui.append(section, shell);
-      // Apply card filter: null/"" = all, "2"/"5"... = that card only
-      const filtered = state.compareCardFilter
-        ? data.series.filter((s) => {
-            const colon = s.label.lastIndexOf(":");
-            return colon >= 0 && s.label.slice(colon + 1) === state.compareCardFilter;
-          })
-        : data.series;
-      const uplotSeries = filtered.map((s) => ({
+      // Average across all series per node, then filter by node selection.
+      const avgSeries = averageSeriesByNode(data.series, state.compareNodeFilter);
+      if (!avgSeries.length) return null;
+      const uplotSeries = avgSeries.map((s) => ({
         label: s.label,
-        points: s.points.map((p) => [p[0], p[1]]),
+        points: s.points,
       }));
-      if (!uplotSeries.length) return null;
       const spanSec = Math.max(...uplotSeries.flatMap((s) => s.points.map((p) => p[0]))) -
                       Math.min(...uplotSeries.flatMap((s) => s.points.map((p) => p[0])));
       const spanLabel = spanSec >= 3600 ? `约 ${Math.round(spanSec / 3600)} 小时` : `约 ${Math.round(spanSec / 60)} 分钟`;
       const ctrl = charts.renderChart(shell, {
         title: `${metricDef ? metricDef.label : ""} — 节点对比`,
-        sub: `${uplotSeries.length} 条序列${state.compareCardFilter ? ` · 卡 ${state.compareCardFilter}` : ""}`,
+        sub: `${uplotSeries.length} 台节点 · 各卡平均值`,
         range: spanLabel,
         series: uplotSeries,
       });
@@ -1567,378 +1965,35 @@ const app = (() => {
 
   function pageSettings() {
     const root = content();
-    const state = { tab: "nodes", config: null, addingNode: false, addingGroup: false };
 
     async function refresh() {
+      let ov;
       try {
-        state.config = await API.getJSON("/api/v1/config");
+        ov = await API.getJSON("/api/v1/overview");
       } catch (err) {
         renderError(err);
         return;
       }
-      // Don't re-render while the user is filling out a form — their input
-      // would be wiped by the full DOM rebuild. The page refreshes on the
-      // next tick after the form is submitted or cancelled.
-      if (state.addingNode || state.addingGroup) return;
-      render();
-    }
-
-    function render() {
       ui.clear(root);
-      ui.append(root, sectionTitle("设置", "节点与分组管理"));
-
-      // Auth gate on the settings page: reading config is open, but the
-      // management forms require login.
-      if (authState && authState.enabled && !authState.authenticated) {
-        const notice = ui.el("div", "auth-required");
-        ui.append(notice, ui.el("div", null, "管理配置需要登录"));
-        const loginBtn = ui.el("button", "btn-primary", "登录");
-        loginBtn.addEventListener("click", renderLoginOverlay);
-        ui.append(notice, loginBtn);
-        ui.append(root, notice);
-        return;
-      }
-
-      const tabItems = [
-        { key: "nodes", label: `节点管理 (${(state.config.nodes || []).length})` },
-        { key: "groups", label: `分组管理 (${(state.config.groups || []).length})` },
-      ];
-      ui.append(root, ui.tabs(tabItems, state.tab, (k) => { state.tab = k; state.addingNode = false; state.addingGroup = false; render(); }));
-      if (state.tab === "nodes") renderNodes();
-      if (state.tab === "groups") renderGroups();
-    }
-
-    function renderNodes() {
-      const section = ui.el("div", "section");
-      const nodes = state.config.nodes || [];
-      if (!nodes.length) {
-        ui.append(section, ui.empty("暂无节点,点击下方添加"));
-      } else {
-        const table = ui.dataTable({
-          columns: [
-            { key: "name", label: "名称" },
-            { key: "addr", label: "地址" },
-            { key: "labels", label: "标签", render: (v) => ui.el("span", "muted", labelsText(v)) },
-            { key: "_actions", label: "操作", render: (v, row) => {
-              const btn = ui.el("button", "btn-danger", "删除");
-              btn.addEventListener("click", () => removeNode(row.name));
-              return btn;
-            }},
-          ],
-          rows: nodes,
-        });
-        ui.append(section, table);
-      }
-
-      if (state.addingNode) {
-        ui.append(section, buildAddNodeForm());
-      } else {
-        const addBtn = ui.el("button", "btn-primary", "+ 添加节点");
-        addBtn.addEventListener("click", () => { state.addingNode = true; render(); });
-        ui.append(section, ui.el("div", "form-actions", "")).appendChild(addBtn);
-      }
-      root.appendChild(section);
-    }
-
-    function buildAddNodeForm() {
-      const form = ui.el("div", "config-form");
-      const fields = [
-        { id: "nodeName", label: "节点名称", placeholder: "train-node-01", required: true },
-        { id: "nodeAddr", label: "节点地址", placeholder: "10.0.0.11:19320", required: true },
-        { id: "nodeLabels", label: "标签(JSON)", placeholder: '{"cluster":"train-a"}', required: false },
-      ];
-      for (const f of fields) {
-        const wrap = ui.el("div", "form-field");
-        ui.append(wrap, ui.el("label", "form-label", f.label));
-        const input = ui.el("input", "form-input");
-        input.type = "text";
-        input.placeholder = f.placeholder;
-        input.id = f.id;
-        if (f.required) input.required = true;
-        ui.append(wrap, input);
-        ui.append(form, wrap);
-      }
-      const actions = ui.el("div", "form-actions");
-      const submit = ui.el("button", "btn-primary", "确认添加");
-      submit.addEventListener("click", async () => {
-        const name = document.getElementById("nodeName").value.trim();
-        const addr = document.getElementById("nodeAddr").value.trim();
-        const labelsRaw = document.getElementById("nodeLabels").value.trim();
-        let labels = {};
-        if (labelsRaw) {
-          try { labels = JSON.parse(labelsRaw); } catch { labels = {}; }
-        }
-        try {
-          const resp = await fetch("/api/v1/nodes", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name, addr, labels }),
-          });
-          if (resp.ok) {
-            state.addingNode = false;
-            await refresh();
-          } else {
-            const body = await resp.json();
-            alert(`添加失败:${body.error || resp.statusText}`);
-          }
-        } catch (e) {
-          alert(`添加失败:${e.message}`);
-        }
-      });
-      const cancel = ui.el("button", "btn-secondary", "取消");
-      cancel.addEventListener("click", () => { state.addingNode = false; render(); });
-      ui.append(actions, submit, cancel);
-      ui.append(form, actions);
-      return form;
-    }
-
-    async function removeNode(name) {
-      if (!confirm(`确定删除节点 ${name}?`)) return;
-      try {
-        const resp = await fetch(`/api/v1/nodes/${encodeURIComponent(name)}`, { method: "DELETE" });
-        if (resp.ok) {
-          await refresh();
-        } else {
-          const body = await resp.json();
-          alert(`删除失败:${body.error || resp.statusText}`);
-        }
-      } catch (e) {
-        alert(`删除失败:${e.message}`);
-      }
-    }
-
-    function renderGroups() {
-      const section = ui.el("div", "section");
-      const groups = state.config.groups || [];
-      if (!groups.length) {
-        ui.append(section, ui.empty("暂无分组,点击下方添加"));
-      } else {
-        const grid = ui.el("div", "group-grid");
-        for (const g of groups) {
-          const card = ui.el("div", "group-card");
-          const head = ui.el("div", "group-card-head");
-          ui.append(head, ui.el("span", "group-name", g.name));
-          if (g.description) ui.append(head, ui.el("span", "group-desc", g.description));
-          ui.append(card, head);
-          const body = ui.el("div");
-          const nodes = (g.nodes || []).join(", ") || "标签匹配";
-          ui.append(body, ui.el("span", "muted", `成员: ${nodes}`));
-          ui.append(card, body);
-          const actions = ui.el("div", "form-actions");
-          const del = ui.el("button", "btn-danger", "删除");
-          del.addEventListener("click", () => removeGroup(g.name));
-          ui.append(actions, del);
-          ui.append(card, actions);
-          ui.append(grid, card);
-        }
-        ui.append(section, grid);
-      }
-
-      if (state.addingGroup) {
-        ui.append(section, buildAddGroupForm());
-      } else {
-        const addBtn = ui.el("button", "btn-primary", "+ 添加分组");
-        addBtn.addEventListener("click", () => { state.addingGroup = true; render(); });
-        ui.append(section, ui.el("div", "form-actions", "")).appendChild(addBtn);
-      }
-      root.appendChild(section);
-    }
-
-    function buildAddGroupForm() {
-      const form = ui.el("div", "config-form");
-      const fields = [
-        { id: "groupName", label: "分组名称", placeholder: "llm-train", required: true },
-        { id: "groupDesc", label: "描述", placeholder: "大模型训练集群", required: false },
-      ];
-      for (const f of fields) {
-        const wrap = ui.el("div", "form-field");
-        ui.append(wrap, ui.el("label", "form-label", f.label));
-        const input = ui.el("input", "form-input");
-        input.type = "text";
-        input.placeholder = f.placeholder;
-        input.id = f.id;
-        if (f.required) input.required = true;
-        ui.append(wrap, input);
-        ui.append(form, wrap);
-      }
-
-      // Member nodes: chip-based multi-select (click to toggle).
-      const selectedNodes = new Set();
-      const nodeCardSelections = {};  // node name → Set of card IDs
-      const nodesWrap = ui.el("div", "form-field");
-      const nodesLabel = ui.el("label", "form-label", `成员节点(已选 ${selectedNodes.size} 台)`);
-      ui.append(nodesWrap, nodesLabel);
-      const chipsWrap = ui.el("div", "form-field-chips");
-      const nodes = state.config.nodes || [];
-      if (nodes.length === 0) {
-        ui.append(chipsWrap, ui.el("span", "muted", "暂无可用节点,请先在节点管理中添加"));
-      } else {
-        for (const node of nodes) {
-          const chip = ui.el("button", "chip-toggle");
-          chip.type = "button";
-          chip.textContent = node.name;
-          chip.addEventListener("click", () => {
-            if (selectedNodes.has(node.name)) {
-              selectedNodes.delete(node.name);
-              delete nodeCardSelections[node.name];
-              chip.classList.remove("active");
-            } else {
-              selectedNodes.add(node.name);
-              nodeCardSelections[node.name] = new Set();
-              chip.classList.add("active");
-            }
-            nodesLabel.textContent = `成员节点(已选 ${selectedNodes.size} 台)`;
-            renderNodeCardRows();
-          });
-          ui.append(chipsWrap, chip);
-        }
-      }
-      ui.append(nodesWrap, chipsWrap);
-      ui.append(form, nodesWrap);
-
-      // Per-node card assignment rows: fetch actual card IDs from each
-      // selected node's NPU component data, not a fixed 0-7 range.
-      const cardRowsWrap = ui.el("div", "form-field");
-      ui.append(form, cardRowsWrap);
-      const nodeCardCache = {};  // node name → [card IDs] (cached per session)
-
-      async function fetchNodeCards(nodeName) {
-        if (nodeCardCache[nodeName]) return nodeCardCache[nodeName];
-        try {
-          const comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/npu`);
-          // Extract unified "npu/chip" identifiers from metric labels.
-          // Single-chip cards produce "2/0"; dual-chip produce "0/0","0/1" etc.
-          const ids = new Set();
-          for (const m of comp.metrics || []) {
-            const nid = (m.labels || {}).npu_id;
-            if (nid == null || nid === "") continue;
-            const cid = (m.labels || {}).chip_id;
-            ids.add(cid != null && cid !== "" ? `${nid}/${cid}` : String(nid));
-          }
-          const sorted = [...ids].sort((a, b) => {
-            const [na, ca] = a.split("/").map(Number);
-            const [nb, cb] = b.split("/").map(Number);
-            if (na !== nb) return na - nb;
-            return (ca || 0) - (cb || 0);
-          });
-          nodeCardCache[nodeName] = sorted;
-          return sorted;
-        } catch {
-          nodeCardCache[nodeName] = null; // fetch failed
-          return null;
-        }
-      }
-
-      let cardRenderToken = 0;
-      async function renderNodeCardRows() {
-        const token = ++cardRenderToken;
-        ui.clear(cardRowsWrap);
-        if (selectedNodes.size === 0) return;
-        const hint = ui.el("label", "form-label", "每台节点的卡(留空 = 该节点全部卡)");
-        ui.append(cardRowsWrap, hint);
-
-        for (const nodeName of selectedNodes) {
-          if (token !== cardRenderToken) return; // stale render, abort
-          const row = ui.el("div", "node-card-row");
-          ui.append(row, ui.el("span", "node-card-label", nodeName + ":"));
-          const chips = ui.el("div", "form-field-chips");
-          ui.append(chips, ui.el("span", "muted", "获取卡信息..."));
-          ui.append(row, chips);
-          ui.append(cardRowsWrap, row);
-
-          // Fetch actual card IDs for this node
-          const cards = await fetchNodeCards(nodeName);
-          if (token !== cardRenderToken) return; // stale render, abort
-          ui.clear(chips);
-          if (!cards || cards.length === 0) {
-            ui.append(chips, ui.el("span", "muted", "无 NPU 数据(该节点可能无 NPU 或离线)"));
-          } else {
-            for (const cid of cards) {
-              const chip = ui.el("button", "chip-toggle");
-              chip.type = "button";
-              chip.textContent = cid; // compact "2/0" format: card/chip
-              chip.dataset.nodeName = nodeName;
-              chip.dataset.cardId = cid;
-              chip.addEventListener("click", () => {
-                const sel = nodeCardSelections[nodeName];
-                if (sel.has(cid)) {
-                  sel.delete(cid);
-                  chip.classList.remove("active");
-                } else {
-                  sel.add(cid);
-                  chip.classList.add("active");
-                }
-              });
-              ui.append(chips, chip);
-            }
-          }
-        }
-      }
-
-      const actions = ui.el("div", "form-actions");
-      const submit = ui.el("button", "btn-primary", "确认添加");
-      submit.addEventListener("click", async () => {
-        const name = document.getElementById("groupName").value.trim();
-        const description = document.getElementById("groupDesc").value.trim();
-        const nodes = [...selectedNodes];
-        // Build node_cards: only include nodes that have at least one card selected
-        const nodeCards = {};
-        for (const [nodeName, cards] of Object.entries(nodeCardSelections)) {
-          if (cards.size > 0) {
-            nodeCards[nodeName] = [...cards];
-          }
-        }
-        try {
-          const resp = await fetch("/api/v1/groups", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              name, description, nodes,
-              node_cards: Object.keys(nodeCards).length > 0 ? nodeCards : undefined,
-            }),
-          });
-          if (resp.ok) {
-            state.addingGroup = false;
-            await refresh();
-          } else {
-            const body = await resp.json();
-            alert(`添加失败:${body.error || resp.statusText}`);
-          }
-        } catch (e) {
-          alert(`添加失败:${e.message}`);
-        }
-      });
-      const cancel = ui.el("button", "btn-secondary", "取消");
-      cancel.addEventListener("click", () => { state.addingGroup = false; render(); });
-      ui.append(actions, submit, cancel);
-      ui.append(form, actions);
-      return form;
-    }
-
-    async function removeGroup(name) {
-      if (!confirm(`确定删除分组 ${name}?`)) return;
-      try {
-        const resp = await fetch(`/api/v1/groups/${encodeURIComponent(name)}`, { method: "DELETE" });
-        if (resp.ok) {
-          await refresh();
-        } else {
-          const body = await resp.json();
-          alert(`删除失败:${body.error || resp.statusText}`);
-        }
-      } catch (e) {
-        alert(`删除失败:${e.message}`);
-      }
-    }
-
-    function labelsText(labels) {
-      if (!labels || Object.keys(labels).length === 0) return "—";
-      return Object.entries(labels).map(([k, v]) => `${k}=${v}`).join(", ");
+      ui.append(root, sectionTitle("设置", "系统配置"));
+      const cfg = ov.config;
+      ui.append(root, ui.dataTable({
+        columns: [{ key: "k", label: "配置项" }, { key: "v", label: "值", render: (v) => ui.el("span", "mono", v) }],
+        rows: [
+          { k: "轮询周期", v: `${cfg.poll_interval_ms} ms` },
+          { k: "拉取超时", v: `${cfg.poll_timeout_ms} ms` },
+          { k: "离线判定窗口", v: `${cfg.offline_after_ms} ms` },
+          { k: "并发上限", v: String(cfg.max_concurrency) },
+          { k: "健康告警阈值", v: String(cfg.health_threshold) },
+          { k: "数据目录", v: cfg.data_dir },
+          { k: "节点数", v: String(cfg.node_count) },
+        ],
+      }));
     }
 
     root.appendChild(ui.skeleton());
     return { refresh };
   }
-
   /* Shared helpers ------------------------------------------------------------------ */
 
   function sectionTitle(title, sub) {
