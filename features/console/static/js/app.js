@@ -1589,7 +1589,7 @@ const app = (() => {
 
   function pageGroups() {
     const root = content();
-    const state = { addingGroup: false, config: null };
+    const state = { addingGroup: false, config: null, groups: null };
     const canManage = () => authState && authState.enabled && authState.authenticated;
 
     async function fetchConfig() {
@@ -1608,7 +1608,12 @@ const app = (() => {
         renderError(err);
         return;
       }
-      const groups = data.groups || [];
+      state.groups = data.groups || [];
+      render();
+    }
+
+    function render() {
+      const groups = state.groups || [];
       ui.clear(root);
       if (!groups.length && !canManage()) {
         ui.append(root, ui.empty("尚未配置分组"));
@@ -1684,8 +1689,6 @@ const app = (() => {
         root.appendChild(wrap);
       }
     }
-
-    function render() { refresh(); }
 
     root.appendChild(ui.skeleton());
     return { refresh };
