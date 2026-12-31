@@ -971,9 +971,10 @@ const app = (() => {
         const rangeBar = ui.el("div", "toolbar range-bar");
         const RANGE_OPTS = [
           { value: "realtime", label: "实时" },
-          { value: "1h", label: "最近 1h" },
-          { value: "24h", label: "最近 24h" },
-          { value: "72h", label: "最近 3d" },
+          { value: "5m", label: "最近 5分钟" },
+          { value: "10m", label: "最近 10分钟" },
+          { value: "30m", label: "最近 30分钟" },
+          { value: "60m", label: "最近 60分钟" },
         ];
         ui.append(rangeBar, ui.filterGroup(
           RANGE_OPTS,
@@ -1235,7 +1236,7 @@ const app = (() => {
         return a.localeCompare(b);
       });
 
-      const rangeLabel = timeRange === "1h" ? "最近 1 小时" : timeRange === "24h" ? "最近 24 小时" : "最近 3 天";
+      const rangeLabel = { "5m": "最近 5 分钟", "10m": "最近 10 分钟", "30m": "最近 30 分钟", "60m": "最近 60 分钟" }[timeRange] || timeRange;
       const grid = ui.el("div", "chart-grid");
       for (const baseKey of orderedKeys) {
         const entries = groups.get(baseKey);
