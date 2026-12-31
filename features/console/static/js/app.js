@@ -1627,13 +1627,13 @@ const app = (() => {
           const stats = ui.el("div", "group-stats");
           const online = ui.el("span", "group-stat");
           online.dataset.online = g.nodes_online === g.nodes_total;
-          append(online, ui.el("strong", null, `${g.nodes_online}/${g.nodes_total}`), ui.el("span", null, " 在线"));
-          append(stats, online);
+          ui.append(online, ui.el("strong", null, `${g.nodes_online}/${g.nodes_total}`), ui.el("span", null, " 在线"));
+          ui.append(stats, online);
           if (g.avg_score != null) {
             const score = ui.el("span", "group-stat");
             score.dataset.grade = g.avg_score >= 90 ? "Excellent" : g.avg_score >= 75 ? "Good" : g.avg_score >= 60 ? "Warning" : "Critical";
-            append(score, ui.el("strong", null, String(Math.round(g.avg_score))), ui.el("span", null, " 分"));
-            append(stats, score);
+            ui.append(score, ui.el("strong", null, String(Math.round(g.avg_score))), ui.el("span", null, " 分"));
+            ui.append(stats, score);
           }
           ui.append(card, stats);
           card.style.cursor = "pointer";
