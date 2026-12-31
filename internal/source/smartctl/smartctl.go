@@ -4,12 +4,16 @@
 // smartctl is an expensive subprocess, so results are cached per device for
 // a configurable TTL (default 60s). A failing exec is also cached (negative
 // cache) so the collector does not re-spawn smartctl every cycle when no
-// smartmontools or no permission is available. The source is a process-wide
-// singleton; tests inject a fake fetcher via SetFetcher.
+// smartmontools or no permission is available. A non-zero exit code WITH a
+// health verdict on stdout (smartctl reports FAILED disks via exit bit 3)
+// is NOT a failure: the output is passed through so the parsers can emit
+// smart_status=0. The source is a process-wide singleton; tests inject a
+// fake fetcher via SetFetcher.
 package smartctl
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 	"sync"
@@ -51,20 +55,43 @@ func realFetch(dev string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "smartctl", "-H", "/dev/"+dev).Output()
-	if err != nil {
-		return "", err
-	}
-	return string(out), nil
+	return classifyOutput(out, err)
 }
 
 func realInfoFetch(dev string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), execTimeout)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "smartctl", "-a", "/dev/"+dev).Output()
-	if err != nil {
-		return "", err
+	return classifyOutput(out, err)
+}
+
+// classifyOutput separates "the disk answered with a health verdict" from
+// "the command itself failed". smartctl signals a FAILED health check via a
+// non-zero exit code (bit 3, value 8) while the verdict line is on stdout —
+// that stdout must reach the parsers (smart_status=0, identity fields);
+// discarding it made real disk failures invisible to the health score.
+// An exit error WITHOUT a verdict line (device open failure, timeout kill,
+// permission) stays an error so Health negative-caches it instead of
+// letting the parser invent a disk failure from an error message.
+func classifyOutput(out []byte, err error) (string, error) {
+	if err == nil {
+		return string(out), nil
 	}
-	return string(out), nil
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && hasHealthVerdict(string(out)) {
+		return string(out), nil
+	}
+	return "", err
+}
+
+// hasHealthVerdict reports whether stdout carries a health-assessment line:
+// ATA "SMART overall-health self-assessment test result: PASSED|FAILED!" or
+// NVMe "SMART Health Status: OK". smartctl error messages (e.g. "open
+// device /dev/sda failed") mention failure but carry no verdict line, so
+// they must not be mistaken for a disk answer.
+func hasHealthVerdict(out string) bool {
+	l := strings.ToLower(out)
+	return strings.Contains(l, "self-assessment test result") || strings.Contains(l, "health status")
 }
 
 type defaultSource struct {

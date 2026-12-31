@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Computing-Availability-Tools/CATMonitor/features/health"
+	"github.com/Computing-Availability-Tools/CATMonitor/features/snapshot"
 	"github.com/Computing-Availability-Tools/CATMonitor/internal/collector"
 	"github.com/Computing-Availability-Tools/CATMonitor/internal/config"
 )
@@ -288,5 +289,83 @@ func TestPersistToJSONL(t *testing.T) {
 		if got := persistToJSONL(tc.m); got != tc.want {
 			t.Errorf("%s: persistToJSONL(%+v) = %v, want %v", tc.name, tc.m, got, tc.want)
 		}
+	}
+}
+
+// metaCollector is a minimal collector.Collector for buildCollectorMeta tests.
+type metaCollector struct {
+	name     string
+	comp     string
+	interval time.Duration
+	enabled  bool
+}
+
+func (m metaCollector) Name() string                         { return m.name }
+func (m metaCollector) Component() string                    { return m.comp }
+func (m metaCollector) Collect() ([]collector.Metric, error) { return nil, nil }
+func (m metaCollector) Priority() collector.Priority         { return collector.PriorityHigh }
+func (m metaCollector) DefaultInterval() time.Duration       { return m.interval }
+func (m metaCollector) DefaultEnabled() bool                 { return m.enabled }
+
+// 外部代码审查 1.8: 全局快照刷新频率取 ENABLED 采集器的最小 interval——
+// 被禁用的采集器 (例如关闭的 npu 配了 1s) 不得把所有人的快照节奏拖快。
+func TestBuildCollectorMetaSkipsDisabledInRefresh(t *testing.T) {
+	regAll := []collector.Collector{
+		metaCollector{name: "cpu", comp: "cpu", interval: 2 * time.Second, enabled: true},
+		metaCollector{name: "memory", comp: "memory", interval: 2 * time.Second, enabled: true},
+		// npu 配了 1s 但被禁用: 修复前 refresh=1s (被尸体带快), 修复后应为 2s。
+		metaCollector{name: "npu", comp: "npu", interval: 1 * time.Second, enabled: true},
+	}
+	cfgs := map[string]collector.CollectorConfig{
+		"cpu":    {Enabled: true, Interval: 2 * time.Second},
+		"memory": {Enabled: true, Interval: 2 * time.Second},
+		"npu":    {Enabled: false, Interval: 1 * time.Second},
+	}
+
+	collectors, intervals, refresh := buildCollectorMeta(regAll, cfgs)
+	if refresh != 2*time.Second {
+		t.Errorf("refresh = %v, want 2s (disabled npu's 1s must not drag the cadence)", refresh)
+	}
+	// 元数据仍完整: npu 的 interval 记录在册, 且标记为 disabled。
+	if intervals["npu"] != 1000 {
+		t.Errorf("intervals[npu] = %d, want 1000 (metadata preserved)", intervals["npu"])
+	}
+	var npu *snapshot.CollectorInfo
+	for i := range collectors {
+		if collectors[i].Name == "npu" {
+			npu = &collectors[i]
+		}
+	}
+	if npu == nil || npu.Enabled || npu.Status != "disabled" {
+		t.Errorf("npu info = %+v, want enabled=false status=disabled", npu)
+	}
+}
+
+// 全部禁用 → refresh 0 (NewGlobalWriter 兜底 5s 默认), 不 panic。
+func TestBuildCollectorMetaAllDisabled(t *testing.T) {
+	regAll := []collector.Collector{
+		metaCollector{name: "cpu", comp: "cpu", interval: 2 * time.Second, enabled: true},
+	}
+	_, _, refresh := buildCollectorMeta(regAll, map[string]collector.CollectorConfig{
+		"cpu": {Enabled: false, Interval: 2 * time.Second},
+	})
+	if refresh != 0 {
+		t.Errorf("all-disabled refresh = %v, want 0 (GlobalWriter defaults to 5s)", refresh)
+	}
+}
+
+// 无配置覆盖时回退采集器默认值, 禁用判定也回退 DefaultEnabled。
+func TestBuildCollectorMetaDefaults(t *testing.T) {
+	regAll := []collector.Collector{
+		metaCollector{name: "cpu", comp: "cpu", interval: 3 * time.Second, enabled: true},
+		// 无配置条目: gpu 默认禁用, 不参与 refresh 计算。
+		metaCollector{name: "gpu", comp: "gpu", interval: 1 * time.Second, enabled: false},
+	}
+	collectors, _, refresh := buildCollectorMeta(regAll, nil)
+	if refresh != 3*time.Second {
+		t.Errorf("refresh = %v, want 3s (default-disabled gpu skipped)", refresh)
+	}
+	if collectors[1].Status != "disabled" {
+		t.Errorf("default-disabled gpu status = %q, want disabled", collectors[1].Status)
 	}
 }

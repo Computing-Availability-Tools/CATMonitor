@@ -51,11 +51,25 @@ NPU 卡数越多，单卡故障对整体算力的影响越大，权重相应提�
 ### 2.4 Network 与 Chassis 固定 10
 
 - **Network**：网络异常（丢包/TIME_WAIT/连接数）是环境性问题，与加速卡数量无关，所有方案固定 10。
-- **Chassis**：进风口/出风口温度是机房环境指标，与加速卡数量无关，所有方案固定 10。**例外**：无 BMC（采集不到机箱指标）时 Chassis 权重并入 CPU、Chassis 记 0（`health.go` Evaluate 中 `scheme.CPU += scheme.Chassis`），`cpu_only`/`accelerated_2card`/`accelerated_4card`/`accelerated_8card` 下 CPU 有效满额分别变为 35/30/25/25。
+- **Chassis**：进风口/出风口温度是机房环境指标，与加速卡数量无关，所有方案固定 10。
+
+### 2.5 缺失部件语义（v2：缺席满分 + 披露，转移规则退役）
+
+某部件本轮**没有任何指标**时（采集器 empty/error/disabled，或 CLI 一次性路径无状态）：
+
+1. **按满分计入总分**——"未知 ≠ 不健康"，缺席既不拉低分数也不隐藏其后（旧版"无 BMC 时 Chassis 并入 CPU"的转移特例已退役，各部件满额恒为方案原值）；
+2. **进缺席清单**（`HealthScore.missing_components`），理由按采集器运行状态区分：
+   - `empty` → **无硬件或被过滤**（预期状态：机器没有该部件，可忽略）
+   - `error` → **采集失败**（需排查：硬件可能存在但不可达；故障同时由 console 采集器状态红标与 faultsub 事件承担披露）
+   - `disabled` → **配置关闭**（用户主动选择）
+   - 未知/未运行 → **未采集到**
+3. **加速器座位**：GPU 与 NPU 共用 `scheme.GPU` 一个座位。在场的那个正常评估；缺席的兄弟记 0 分（座位被占）；两者皆缺时座位满分记一次（归 gpu 槽位）。共存（双在场）时的评分暂缓，维持现状（各自评估）。
+
+> 分数上的体现统一为"满分"，运维依据**缺席理由**而非分数判断是否需要处理。
 
 ## 3. 自动方案选择
 
-`weight_scheme: auto`（默认）时运行时自动选择：存在 GPU 指标 → `accelerated_8card`；存在 NPU 指标时按 NPU 唯一 `npu_id` 标签数（= 物理卡数）选择：
+方案由运行时自动选择（`weight_scheme` 配置项已移除——CLI 与快照同口径）：存在 GPU 指标 → `accelerated_8card`；存在 NPU 指标时按 NPU 唯一 `npu_id` 标签数（= 物理卡数）选择：
 
 | NPU 卡数 | 自动选择方案 |
 |:--------:|------------|
@@ -63,8 +77,6 @@ NPU 卡数越多，单卡故障对整体算力的影响越大，权重相应提�
 | 1-2 | `accelerated_2card` |
 | 3-4 | `accelerated_4card` |
 | 5-8 | `accelerated_8card` |
-
-也可在 `catmonitor.yaml` 中显式指定 `weight_scheme`；传入方案仅在无 GPU/NPU 指标时生效，检测到 GPU/NPU 指标时 `Evaluate` 以自动检测为准（见 `health.go`）。
 
 > 卡数统计：`npu_id` 标签的唯一值数量。chip0 和 chip1 共享同一 `npu_id`（= card_id），因此 2 个 chip = 1 张卡。Fallback：当无任何 `npu_id` 标签时用 `npu_num / 2`（结果为 0 时取 1，如 `npu_num=1`）。
 

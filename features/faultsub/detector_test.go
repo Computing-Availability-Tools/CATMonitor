@@ -212,6 +212,50 @@ func TestRecoveryEvent(t *testing.T) {
 	}
 }
 
+// A batch with no NPU data (CPU/memory/disk collectors write to the same
+// FaultStorage chain) must not be treated as a NPU observation: it emits no
+// recovery events and leaves the active-fault state intact, so a persistent
+// fault neither flaps (fault -> recover -> fault) nor re-emits.
+func TestNonNPUBatchDoesNotRecover(t *testing.T) {
+	d := NewDetector(nil)
+
+	// Cycle 1: NPU 3 drops a card.
+	c1 := d.Detect([]collector.Metric{
+		mkNPU("card_drop", 1, map[string]string{"npu_id": "3"}),
+	})
+	if len(c1) != 1 || c1[0].Recovered || c1[0].Type != FaultCardDrop {
+		t.Fatalf("cycle1: expected 1 active card_drop, got %+v", c1)
+	}
+
+	// Cycle 2: interleaved CPU/memory batch — before the guard this
+	// emitted a false Recovered event for card_drop and wiped d.prev.
+	c2 := d.Detect([]collector.Metric{
+		{Component: "cpu", Name: "usage", Value: 99, Labels: map[string]string{"core": "total"}},
+		{Component: "memory", Name: "usage", Value: 80, Labels: map[string]string{}},
+		{Component: "disk", Name: "space_usage", Value: 91, Labels: map[string]string{"mount_point": "/"}},
+	})
+	if len(c2) != 0 {
+		t.Fatalf("cycle2: non-NPU batch must not emit events, got %+v", c2)
+	}
+
+	// Cycle 3: NPU's own batch with the fault still present — the fault
+	// must be recognized as persistent (no re-emit, no recovery).
+	c3 := d.Detect([]collector.Metric{
+		mkNPU("card_drop", 1, map[string]string{"npu_id": "3"}),
+	})
+	if len(c3) != 0 {
+		t.Fatalf("cycle3: persistent fault must not re-emit (state was wiped by cycle2), got %+v", c3)
+	}
+
+	// Cycle 4: a genuine recovery still works after the guard.
+	c4 := d.Detect([]collector.Metric{
+		mkNPU("card_drop", 0, map[string]string{"npu_id": "3"}),
+	})
+	if len(c4) != 1 || !c4[0].Recovered || c4[0].Type != FaultCardDrop {
+		t.Fatalf("cycle4: expected 1 recovery, got %+v", c4)
+	}
+}
+
 func TestPersistentFaultNoReemit(t *testing.T) {
 	// Transition-driven: a fault that persists emits only once (on appear),
 	// not every cycle. This keeps the stream quiet for subscribers.

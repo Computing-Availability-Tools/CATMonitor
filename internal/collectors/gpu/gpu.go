@@ -1,6 +1,8 @@
 package gpu
 
 import (
+	"errors"
+	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -28,7 +30,16 @@ func (c *GPUCollector) Collect() ([]collector.Metric, error) {
 	now := time.Now()
 	gpus, err := nvidia_smi.Default().Query()
 	if err != nil {
-		return nil, nil
+		// A missing nvidia-smi binary means this machine has no NVIDIA
+		// hardware: the expected empty state, not a collection failure (the
+		// tool ships with the driver). Any other failure — the tool ran and
+		// exited non-zero, timed out, or was killed — is "hardware exists
+		// but unreachable" and must surface as an error status.
+		var notFound *exec.Error
+		if errors.As(err, &notFound) {
+			return nil, nil
+		}
+		return nil, err
 	}
 	if len(gpus) == 0 {
 		return nil, nil

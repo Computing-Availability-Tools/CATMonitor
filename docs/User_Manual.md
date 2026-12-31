@@ -116,11 +116,6 @@ collectors:
 storage:
   data_dir: /var/lib/catmonitor/data
   max_file_age: 3d         # 数据保留时长（仅支持天单位，如 3d；0d=永久；默认 3 天）
-  rotation: daily           # 按天轮转
-
-health:
-  enabled: true             # v0.3.3 起 daemon 不再周期评估（保留字段）
-  weight_scheme: auto      # 仅 `catmonitor health` CLI 使用：auto | cpu_only | accelerated_2card | accelerated_4card | accelerated_8card
 
 stress:
   enabled: false
@@ -173,10 +168,8 @@ straggler_output:         # 落后节点 KPI 文件输出（默认 off）；详�
 
 | 字段 | 用于 | 说明 |
 |------|------|------|
-| `server.type` | daemon / health | 服务器类型提示，`auto` 由实际采集指标自动判定 |
 | `collectors.*.enabled` / `.interval` | daemon | 各采集器开关与采集周期 |
-| `storage.*` | daemon | JSONL 数据目录、保留时长、轮转策略 |
-| `health.weight_scheme` | `health` CLI | 健康度权重方案；`enabled` v0.3.3 起 daemon 不再周期评估 |
+| `storage.*` | daemon | JSONL 数据目录、保留时长（按天轮转是文件名的自然行为，`rotation` 配置项已移除） |
 | `stress.*` | `stress` CLI / Web | 可靠性压测授权、共享报告、项目和最大运行窗口；节点执行参数由部署脚本维护 |
 | `collection.min_priority` | daemon / collect | 按优先级阈值预过滤采集粒度 |
 | `features` | daemon | feature-scope 白名单：各 feature `metrics.yaml` 并集；派生 per-component cadence `C_comp = min(feature interval)` |
@@ -525,16 +518,18 @@ catmonitor-dfee -addr :19323 -exporter=enabled -exporter-port=9333 -snapshot-dir
 
 ### 7.1 权重方案
 
-| 方案（`weight_scheme`） | CPU | Memory | Disk | GPU/NPU | Network | Chassis | 合计 |
+权重方案由**自动检测**选择（`weight_scheme` 配置项已移除，CLI 与快照同口径）：
+
+| 方案 | CPU | Memory | Disk | GPU/NPU | Network | Chassis | 合计 |
 |------|:---:|:---:|:---:|:---:|:---:|:---:|:---:|
 | `cpu_only` | 25 | 25 | 30 | 0 | 10 | 10 | 100 |
 | `accelerated_2card` | 20 | 20 | 20 | 20 | 10 | 10 | 100 |
 | `accelerated_4card` | 15 | 15 | 20 | 30 | 10 | 10 | 100 |
 | `accelerated_8card` | 15 | 15 | 15 | 35 | 10 | 10 | 100 |
 
-自动检测（`weight_scheme: auto`）：按实际采集到的指标（非命令是否存在）选择方案——有 GPU 指标 → `accelerated_8card`；有 NPU 指标时按卡数（唯一 `npu_id` 标签数，chip0+chip1 算一张卡）选择：1-2 卡 → `accelerated_2card`、3-4 卡 → `accelerated_4card`、5-8 卡 → `accelerated_8card`；无 GPU/NPU → `cpu_only`。
+自动检测按实际采集到的指标（非命令是否存在）选择方案——有 GPU 指标 → `accelerated_8card`；有 NPU 指标时按卡数（唯一 `npu_id` 标签数，chip0+chip1 算一张卡）选择：1-2 卡 → `accelerated_2card`、3-4 卡 → `accelerated_4card`、5-8 卡 → `accelerated_8card`；无 GPU/NPU → `cpu_only`。
 
-> 无 BMC（采集不到机箱指标）时，Chassis 权重自动并入 CPU，Chassis 记 0——`cpu_only`/`accelerated_2card`/`accelerated_4card`/`accelerated_8card` 下 CPU 有效权重分别为 35/30/25/25。
+> 无 BMC（采集不到机箱指标）时，Chassis 缺席按满分计入并进缺席清单——各部件满额保持方案原值（`cpu_only` 下 CPU 恒为 25）。
 
 ### 7.2 等级
 

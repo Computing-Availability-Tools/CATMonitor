@@ -12,8 +12,26 @@ type HealthScore struct {
 	Grade      string                    `json:"grade"`
 	ServerType string                    `json:"server_type"`
 	Components map[string]ComponentScore `json:"components"`
-	Timestamp  time.Time                 `json:"timestamp"`
+	// MissingComponents lists components that produced no metrics this
+	// cycle. Their weight is credited at full score — unknown is not
+	// unhealthy — so an absent component neither drags the score down nor
+	// hides behind it; the reason tells why, separating the ignorable "no
+	// hardware" from the investigate-me "collection failed".
+	MissingComponents []MissingComponent `json:"missing_components,omitempty"`
+	Timestamp         time.Time          `json:"timestamp"`
 }
+
+// MissingComponent records one absent component and why it produced no
+// metrics.
+type MissingComponent struct {
+	Component string `json:"component"`
+	Reason    string `json:"reason"`
+}
+
+// StatusDisabled marks a collector disabled by config. The scheduler never
+// reports it (disabled collectors do not run); callers derive it from the
+// registry metadata (CollectorInfo.Enabled) when building the status map.
+const StatusDisabled = "disabled"
 
 // ComponentScore holds the score and deductions for a single component.
 type ComponentScore struct {
@@ -39,13 +57,26 @@ func NewEvaluator(scheme WeightScheme) *Evaluator {
 }
 
 // Evaluate takes all collected metrics and produces a health score.
+// Components without metrics are credited at full weight and listed in
+// MissingComponents with reason "未采集到" (no run statuses available — the
+// one-shot CLI path).
 func (e *Evaluator) Evaluate(metrics []collector.Metric) HealthScore {
+	return e.EvaluateWithStatus(metrics, nil)
+}
+
+// EvaluateWithStatus is Evaluate with the per-collector run statuses
+// (collector name -> ok/empty/error/disabled), which refine the reason
+// attached to each missing component: "无硬件或被过滤" (expected on
+// hardware-less machines), "采集失败" (investigate — hardware may exist
+// but is unreachable), "配置关闭" (deliberate user choice). All three are
+// credited at full weight the same way.
+func (e *Evaluator) EvaluateWithStatus(metrics []collector.Metric, statuses map[string]string) HealthScore {
 	byComponent := groupByComponent(metrics)
 
-	// Auto-detect server type into a local scheme copy so Evaluate stays pure
-	// and idempotent: the daemon reuses one Evaluator across cycles, and
-	// mutating e.scheme would leave a stale accelerated scheme after the first
-	// detection even on later cpu-only batches.
+	// Auto-detect server type into a local scheme copy so the evaluation
+	// stays pure and idempotent: the daemon reuses one Evaluator across
+	// cycles, and mutating e.scheme would leave a stale accelerated scheme
+	// after the first detection even on later cpu-only batches.
 	scheme := e.scheme
 	if _, hasGPU := byComponent["gpu"]; hasGPU {
 		scheme = Accelerated8CardScheme
@@ -60,55 +91,50 @@ func (e *Evaluator) Evaluate(metrics []collector.Metric) HealthScore {
 		}
 	}
 
-	// Redistribute chassis weight to CPU when no BMC/chassis metrics.
-	if _, hasChassis := byComponent["chassis"]; !hasChassis {
-		scheme.CPU += scheme.Chassis
-		scheme.Chassis = 0
-	}
-
 	components := make(map[string]ComponentScore)
+	var missing []MissingComponent
 	totalScore := 0
 
-	if cpuMetrics, ok := byComponent["cpu"]; ok {
-		score := evaluateCPU(cpuMetrics, scheme.CPU)
-		components["cpu"] = score
-		totalScore += score.Score
+	// GPU and NPU share one accelerator seat (scheme.GPU): an absent
+	// sibling is credited 0 — the seat is held by the present one — and an
+	// entirely empty seat is credited once (to the gpu slot). Coexistence
+	// (both present) keeps today's behavior and is deliberately deferred.
+	gpuPresent := byComponent["gpu"] != nil
+	npuPresent := byComponent["npu"] != nil
+	gpuMissingCredit, npuMissingCredit := 0, 0
+	if !gpuPresent && !npuPresent {
+		gpuMissingCredit = scheme.GPU // empty accelerator seat, credited once
 	}
 
-	if memMetrics, ok := byComponent["memory"]; ok {
-		score := evaluateMemory(memMetrics, scheme.Memory)
-		components["memory"] = score
-		totalScore += score.Score
+	type compEval struct {
+		weight        int                                          // evaluation weight (present path)
+		missingCredit int                                          // score credited when absent
+		eval          func([]collector.Metric, int) ComponentScore // present-path scorer
 	}
-
-	if diskMetrics, ok := byComponent["disk"]; ok {
-		score := evaluateDisk(diskMetrics, scheme.Disk)
-		components["disk"] = score
-		totalScore += score.Score
+	evals := map[string]compEval{
+		"cpu":     {scheme.CPU, scheme.CPU, evaluateCPU},
+		"memory":  {scheme.Memory, scheme.Memory, evaluateMemory},
+		"disk":    {scheme.Disk, scheme.Disk, evaluateDisk},
+		"gpu":     {scheme.GPU, gpuMissingCredit, evaluateGPU},
+		"npu":     {scheme.GPU, npuMissingCredit, evaluateNPU},
+		"network": {scheme.Network, scheme.Network, evaluateNetwork},
+		"chassis": {scheme.Chassis, scheme.Chassis, evaluateChassis},
 	}
-
-	if gpuMetrics, ok := byComponent["gpu"]; ok {
-		score := evaluateGPU(gpuMetrics, scheme.GPU)
-		components["gpu"] = score
-		totalScore += score.Score
-	}
-
-	if npuMetrics, ok := byComponent["npu"]; ok {
-		score := evaluateNPU(npuMetrics, scheme.GPU)
-		components["npu"] = score
-		totalScore += score.Score
-	}
-
-	if netMetrics, ok := byComponent["network"]; ok {
-		score := evaluateNetwork(netMetrics, scheme.Network)
-		components["network"] = score
-		totalScore += score.Score
-	}
-
-	if chassisMetrics, ok := byComponent["chassis"]; ok {
-		score := evaluateChassis(chassisMetrics, scheme.Chassis)
-		components["chassis"] = score
-		totalScore += score.Score
+	// Fixed order keeps the missing list stable for tests and consumers.
+	for _, comp := range []string{"cpu", "memory", "disk", "gpu", "npu", "network", "chassis"} {
+		ce := evals[comp]
+		if m, ok := byComponent[comp]; ok {
+			score := ce.eval(m, ce.weight)
+			components[comp] = score
+			totalScore += score.Score
+			continue
+		}
+		// Absent: credit the full weight — unknown is not unhealthy — and
+		// disclose it. (The former special case — chassis weight merging
+		// into CPU on BMC-less machines — is retired; this general rule
+		// replaces it, so every component's max stays at its scheme value.)
+		totalScore += ce.missingCredit
+		missing = append(missing, MissingComponent{Component: comp, Reason: missingReason(statuses[comp])})
 	}
 
 	serverType := "cpu_only"
@@ -121,11 +147,32 @@ func (e *Evaluator) Evaluate(metrics []collector.Metric) HealthScore {
 	}
 
 	return HealthScore{
-		Score:      totalScore,
-		Grade:      gradeForScore(totalScore),
-		ServerType: serverType,
-		Components: components,
-		Timestamp:  time.Now(),
+		Score:             totalScore,
+		Grade:             gradeForScore(totalScore),
+		ServerType:        serverType,
+		Components:        components,
+		MissingComponents: missing,
+		Timestamp:         time.Now(),
+	}
+}
+
+// missingReason explains why a component produced no metrics, from the
+// collector's run status: a collector that ran cleanly and found nothing is
+// expected on hardware-less machines; a failing collector must be
+// investigated (the score still credits it in full — the fault surfaces via
+// this reason, the console's red collector status, and faultsub events,
+// not via a silent score drop); a disabled collector is a deliberate user
+// choice.
+func missingReason(status string) string {
+	switch status {
+	case collector.StatusEmpty:
+		return "无硬件或被过滤"
+	case collector.StatusError:
+		return "采集失败"
+	case StatusDisabled:
+		return "配置关闭"
+	default:
+		return "未采集到" // no run statuses (one-shot CLI) or not yet run
 	}
 }
 

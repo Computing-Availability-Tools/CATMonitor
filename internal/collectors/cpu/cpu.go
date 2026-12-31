@@ -88,39 +88,33 @@ func (c *CPUCollector) Collect() ([]collector.Metric, error) {
 		}
 	}
 
-	// Static metrics (collected once, then cached via flag — mirrors
-	// modelInfoCollected idiom; lscpu source also caches internally).
-	if !c.modelInfoCollected {
-		if collector.AnyWanted("cpu", []string{"model_info"}) {
-			if m, err := c.collectModelInfo(now); err == nil {
-				metrics = append(metrics, m...)
-			}
+	// Static metrics (collected once on SUCCESS, then latched via flag —
+	// mirrors the success-only idiom; lscpu/sys sources no longer cache
+	// failures, and a failed first attempt is retried next cycle instead
+	// of becoming a permanent data hole).
+	if !c.modelInfoCollected && collector.AnyWanted("cpu", []string{"model_info"}) {
+		if m, err := c.collectModelInfo(now); err == nil {
+			c.modelInfoCollected = true
+			metrics = append(metrics, m...)
 		}
-		c.modelInfoCollected = true
 	}
-	if !c.topologyCollected {
-		if collector.AnyWanted("cpu", []string{"numa_node_num", "core_num", "numa_core_num", "cpu_num"}) {
-			if m, err := c.collectTopology(now); err == nil {
-				metrics = append(metrics, m...)
-			}
+	if !c.topologyCollected && collector.AnyWanted("cpu", []string{"numa_node_num", "core_num", "numa_core_num", "cpu_num"}) {
+		if m, err := c.collectTopology(now); err == nil {
+			c.topologyCollected = true
+			metrics = append(metrics, m...)
 		}
-		c.topologyCollected = true
 	}
-	if !c.freqStatsCollected {
-		if collector.AnyWanted("cpu", []string{"min_freq", "max_freq"}) {
-			if m, err := c.collectFreqStats(now); err == nil {
-				metrics = append(metrics, m...)
-			}
+	if !c.freqStatsCollected && collector.AnyWanted("cpu", []string{"min_freq", "max_freq"}) {
+		if m, err := c.collectFreqStats(now); err == nil {
+			c.freqStatsCollected = true
+			metrics = append(metrics, m...)
 		}
-		c.freqStatsCollected = true
 	}
-	if !c.cacheInfoCollected {
-		if collector.AnyWanted("cpu", []string{"l1d_cache_size", "l1i_cache_size", "l2_cache_size", "l3_cache_size"}) {
-			if m, err := c.collectCacheInfo(now); err == nil {
-				metrics = append(metrics, m...)
-			}
+	if !c.cacheInfoCollected && collector.AnyWanted("cpu", []string{"l1d_cache_size", "l1i_cache_size", "l2_cache_size", "l3_cache_size"}) {
+		if m, err := c.collectCacheInfo(now); err == nil {
+			c.cacheInfoCollected = true
+			metrics = append(metrics, m...)
 		}
-		c.cacheInfoCollected = true
 	}
 
 	return metrics, nil

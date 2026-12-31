@@ -13,10 +13,8 @@ import (
 )
 
 type Config struct {
-	Server          ServerConfig            `yaml:"server"`
 	Collectors      map[string]CollectorCfg `yaml:"collectors"`
 	Storage         StorageConfig           `yaml:"storage"`
-	Health          HealthConfig            `yaml:"health"`
 	Stress          stress.Config           `yaml:"stress"`
 	Collection      CollectionConfig        `yaml:"collection"`
 	Features        []string                `yaml:"features"`
@@ -26,9 +24,6 @@ type Config struct {
 	Exporter        ExporterConfig          `yaml:"exporter"`
 }
 
-type ServerConfig struct {
-	Type string `yaml:"type"`
-}
 type CollectorCfg struct {
 	Enabled  bool          `yaml:"enabled"`
 	Interval time.Duration `yaml:"interval"`
@@ -36,7 +31,6 @@ type CollectorCfg struct {
 type StorageConfig struct {
 	DataDir    string        `yaml:"data_dir"`
 	MaxFileAge RetentionDays `yaml:"max_file_age"`
-	Rotation   string        `yaml:"rotation"`
 }
 
 // RetentionDays is a retention length in whole days, shared by the daemon
@@ -85,10 +79,6 @@ func parseDays(s string) (int, bool) {
 	return n, true
 }
 
-type HealthConfig struct {
-	Enabled      bool   `yaml:"enabled"`
-	WeightScheme string `yaml:"weight_scheme"`
-}
 type CollectionConfig struct {
 	MinPriority string `yaml:"min_priority"`
 }
@@ -111,7 +101,6 @@ type StragglerOutputConfig struct {
 	DataDir       string        `yaml:"data_dir"`
 	Retention     time.Duration `yaml:"retention"`
 	FlushInterval time.Duration `yaml:"flush_interval"`
-	Metrics       []string      `yaml:"metrics"`
 }
 type SnapshotConfig struct {
 	Enabled bool   `yaml:"enabled"`
@@ -167,7 +156,6 @@ func validateLegacyStressCompatibility(data []byte) error {
 }
 func Default() *Config {
 	return &Config{
-		Server: ServerConfig{Type: "auto"},
 		Collectors: map[string]CollectorCfg{
 			"chassis": {Enabled: true, Interval: 3 * time.Second},
 			"cpu":     {Enabled: true, Interval: 3 * time.Second},
@@ -177,8 +165,10 @@ func Default() *Config {
 			"npu":     {Enabled: true, Interval: 3 * time.Second},
 			"network": {Enabled: true, Interval: 3 * time.Second},
 		},
-		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3, Rotation: "daily"},
-		Health:  HealthConfig{Enabled: true, WeightScheme: "auto"},
+		Storage: StorageConfig{DataDir: platform.DataDir(), MaxFileAge: 3},
+		// The deployed default keeps Low diagnostics off at BOTH gates
+		// (collection + filter); see metrics.IsWanted / Catalog.Selected.
+		Collection: CollectionConfig{MinPriority: "medium"},
 		Stress: stress.Config{
 			Enabled: false, WebEnabled: false,
 			ControlSocket:     "/run/catmonitor/control.sock",
@@ -218,8 +208,52 @@ func Load(path string) (*Config, error) {
 	if err := yaml.Unmarshal(data, cfg); err != nil {
 		return nil, fmt.Errorf("failed to parse config file %s: %w", path, err)
 	}
+	mergeCollectorEntryDefaults(cfg, data)
 	if err := stress.ValidateConfig(cfg.Stress); err != nil {
 		return nil, fmt.Errorf("invalid stress configuration: %w", err)
 	}
 	return cfg, nil
+}
+
+// mergeCollectorEntryDefaults repairs the collectors map after unmarshal.
+// yaml.v3 REPLACES map entries wholesale instead of merging them
+// field-by-field: a YAML entry setting only one field (`cpu: {enabled:
+// true}`) silently drops the other default — interval becomes 0 (time
+// .NewTicker panics) or enabled becomes false (collector silently
+// disabled). For every entry the YAML actually provides, omitted fields
+// are backfilled from Default()'s entries. An explicit `enabled: false`
+// keeps disabling (the presence probe distinguishes omitted from false);
+// an interval <= 0 is always invalid and backfilled too. Entries absent
+// from the YAML keep their Default() values untouched.
+func mergeCollectorEntryDefaults(cfg *Config, data []byte) {
+	var probe struct {
+		Collectors map[string]struct {
+			Enabled  *bool          `yaml:"enabled"`
+			Interval *time.Duration `yaml:"interval"`
+		} `yaml:"collectors"`
+	}
+	if err := yaml.Unmarshal(data, &probe); err != nil {
+		return // malformed yaml is reported by the main unmarshal
+	}
+	if len(probe.Collectors) == 0 {
+		return // no collectors section: every entry keeps its Default()
+	}
+	defs := Default()
+	for name, entry := range cfg.Collectors {
+		def, known := defs.Collectors[name]
+		if !known {
+			continue // unknown collector name: nothing to backfill from
+		}
+		p, provided := probe.Collectors[name]
+		if !provided {
+			continue // entry came from Default(), not the yaml: already complete
+		}
+		if p.Enabled == nil {
+			entry.Enabled = def.Enabled
+		}
+		if entry.Interval <= 0 {
+			entry.Interval = def.Interval
+		}
+		cfg.Collectors[name] = entry
+	}
 }

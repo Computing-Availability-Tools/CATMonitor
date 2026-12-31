@@ -113,6 +113,64 @@ func TestFaultStorageSnapshot(t *testing.T) {
 	}
 }
 
+// 外部代码审查场景 (1.5): 先 critical card_drop，再 warning error_code——
+// 旧实现无条件覆盖快照槽位（critical 被 warning 顶掉），且 warning 恢复时
+// 整槽清空，仍活跃的 critical 永久丢失（持续故障不重发事件）。
+// 修复后：快照保留严重度最高者；warning 恢复只清 warning，critical 仍在。
+func TestFaultStorageSnapshotSeverityOrdering(t *testing.T) {
+	fs, _ := newTestStorage()
+
+	// NPU 3 同时掉卡 (critical) 并出现错误码 (warning)。
+	fs.Write([]collector.Metric{
+		mkNPU("card_drop", 1, map[string]string{"npu_id": "3"}),
+		mkNPU("error_code", 1, map[string]string{"npu_id": "3"}),
+	})
+	snap := fs.Snapshot()
+	if len(snap) != 1 {
+		t.Fatalf("expected 1 rendered fault, got %d", len(snap))
+	}
+	if ev := snap["3"]; ev.Type != FaultCardDrop || ev.Severity != SeverityCritical {
+		t.Errorf("snapshot should render the critical fault, got %+v", ev)
+	}
+
+	// 错误码恢复：只清自己，掉卡（仍活跃）继续显示。
+	fs.Write([]collector.Metric{
+		mkNPU("card_drop", 1, map[string]string{"npu_id": "3"}),
+		mkNPU("error_code", 0, map[string]string{"npu_id": "3"}),
+	})
+	snap = fs.Snapshot()
+	if ev, ok := snap["3"]; !ok || ev.Type != FaultCardDrop || ev.Severity != SeverityCritical {
+		t.Errorf("after warning recovery the critical fault must remain, got %+v", snap)
+	}
+}
+
+// 顶级故障恢复后，次级活跃故障晋升为该 NPU 的渲染项（单槽实现做不到）。
+func TestFaultStorageSnapshotPromotion(t *testing.T) {
+	fs, _ := newTestStorage()
+
+	fs.Write([]collector.Metric{
+		mkNPU("card_drop", 1, map[string]string{"npu_id": "3"}),
+		mkNPU("error_code", 2, map[string]string{"npu_id": "3"}),
+	})
+	// 掉卡恢复，错误码仍在 → 快照应晋升为 warning error_code 而非清空。
+	fs.Write([]collector.Metric{
+		mkNPU("card_drop", 0, map[string]string{"npu_id": "3"}),
+		mkNPU("error_code", 2, map[string]string{"npu_id": "3"}),
+	})
+	snap := fs.Snapshot()
+	if ev, ok := snap["3"]; !ok || ev.Type != FaultErrorCode || ev.Severity != SeverityWarning {
+		t.Errorf("after critical recovery the warning fault should be promoted, got %+v", snap)
+	}
+
+	// 错误码也恢复 → NPU 从快照消失。
+	fs.Write([]collector.Metric{
+		mkNPU("error_code", 0, map[string]string{"npu_id": "3"}),
+	})
+	if len(fs.Snapshot()) != 0 {
+		t.Errorf("snapshot should be empty after all faults recover, got %+v", fs.Snapshot())
+	}
+}
+
 func TestFaultStorageReady(t *testing.T) {
 	fs, _ := newTestStorage()
 	if fs.Ready() {

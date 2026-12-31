@@ -1,6 +1,7 @@
 package npu_smi
 
 import (
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -58,5 +59,31 @@ func TestHccsBandwidth(t *testing.T) {
 	}
 	if bw.RxMB != 280.3 {
 		t.Errorf("RxMB: expected 280.3, got %v", bw.RxMB)
+	}
+}
+
+// 外部代码审查 1.7: topo 失败不得被 once 缓存——首次失败 (驱动加载中)
+// 后续调用重试, 成功后缓存。
+func TestTopoFailureIsNotCached(t *testing.T) {
+	calls := 0
+	SetMock(func(args ...string) (string, error) {
+		calls++
+		if calls == 1 {
+			return "", errors.New("driver loading")
+		}
+		return "8\n", nil
+	})
+	defer ResetFetcher()
+
+	if _, err := Default().Topo(); err == nil {
+		t.Fatal("first call must fail")
+	}
+	topo, err := Default().Topo()
+	if err != nil || topo != "8" {
+		t.Fatalf("second call must succeed: topo=%q err=%v", topo, err)
+	}
+	callsBefore := calls
+	if _, err := Default().Topo(); err != nil || calls != callsBefore {
+		t.Errorf("success must cache: calls %d->%d err=%v", callsBefore, calls, err)
 	}
 }

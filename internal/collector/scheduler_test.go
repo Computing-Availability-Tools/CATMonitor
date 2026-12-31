@@ -290,6 +290,29 @@ func TestSchedulerDefaultDisabledNotInConfig(t *testing.T) {
 	}
 }
 
+// A zero interval from a partial config entry must not reach NewTicker
+// (it panics on non-positive intervals): Start falls back to the
+// collector's DefaultInterval and keeps collecting.
+func TestSchedulerZeroIntervalFallsBack(t *testing.T) {
+	reg := NewRegistry()
+	c := &countingCollector{name: "cpu", comp: "cpu", enabled: true, interval: 5 * time.Millisecond}
+	reg.Register(c)
+	st := &recordingStorage{}
+	s := NewScheduler(reg, st, quietLogger())
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	// Before the fallback this call panicked ("non-positive interval for
+	// NewTicker") the moment Start spawned the goroutine.
+	s.Start(ctx, map[string]CollectorConfig{"cpu": {Enabled: true, Interval: 0}})
+	time.Sleep(50 * time.Millisecond)
+	s.Stop()
+
+	if c.callsCount() < 2 {
+		t.Errorf("collector with zero interval ran %d times, want periodic collection at the default", c.callsCount())
+	}
+}
+
 // An explicit config entry can enable a collector that is default-disabled,
 // and its interval overrides DefaultInterval().
 func TestSchedulerConfigEnablesDefaultDisabled(t *testing.T) {

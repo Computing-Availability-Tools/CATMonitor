@@ -115,9 +115,9 @@ type Deduction struct {
      - ≥5 卡 → `Accelerated8CardScheme`
      - 3-4 卡 → `Accelerated4CardScheme`
      - 1-2 卡 → `Accelerated2CardScheme`
-   - 无 GPU/NPU → 使用调用方传入的方案（`weight_scheme` 配置，默认 `auto` 解析为 `CPUOnlyScheme`）
+   - 无 GPU/NPU → 使用调用方传入的方案（`weight_scheme` 配置项已移除，CLI 与快照统一 `GetScheme("auto")`，解析为 `CPUOnlyScheme`）
    - 检测到 GPU/NPU 指标时自动检测结果优先于传入方案（`Evaluate` 内部覆盖，保持幂等）。
-3. **无 BMC 权重转移**：采集不到机箱指标（无 BMC）时，`scheme.CPU += scheme.Chassis`、`scheme.Chassis = 0`——`cpu_only`/`accelerated_2card`/`accelerated_4card`/`accelerated_8card` 下 CPU 有效满额分别变为 35/30/25/25。
+3. **缺失部件语义（v2）**：采集不到指标的部件（empty/error/disabled/未知）一律按满分计入并进 `missing_components` 缺席清单（理由区分无硬件/采集失败/配置关闭/未采集到）——无 BMC 的机箱同此规则，各部件满额保持方案原值（旧的"Chassis 并入 CPU"转移已退役，见 WEIGHT_SPEC §2.5）。
 4. **逐部件评估**：对每个存在的部件分组，调用 `evaluate<部件>(metrics, 满额)`，返回 `ComponentScore`（满额起步，逐条规则扣分，下限 0）。
 5. **多卡聚合**：GPU/NPU 多卡场景对每条规则取**最差卡**的值触发（worst across cards）。
 6. **汇总**：`Score` = Σ 部件 Score；`Grade` 由 §1.2 等级表映射。
@@ -292,7 +292,7 @@ func GetScheme(name string) WeightScheme
 
 消费方典型用法：
 ```go
-score := health.NewEvaluator(health.GetScheme(cfg.Health.WeightScheme)).Evaluate(allMetrics)
+score := health.NewEvaluator(health.GetScheme("auto")).Evaluate(allMetrics)
 ```
 
 ---

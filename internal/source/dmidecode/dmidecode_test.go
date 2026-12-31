@@ -1,6 +1,7 @@
 package dmidecode
 
 import (
+	"errors"
 	"os"
 	"testing"
 )
@@ -127,5 +128,32 @@ func TestSystemInfoCaches(t *testing.T) {
 	}
 	if s1 != s2 {
 		t.Error("SystemInfo should be cached (same pointer)")
+	}
+}
+
+// 外部代码审查 1.7: 失败不得被 once 缓存——首次失败 (例如启动时权限/
+// 工具未就绪) 后, 后续调用重试, 成功后缓存。
+func TestMemoryDevicesFailureIsNotCached(t *testing.T) {
+	calls := 0
+	fetch := func() (string, error) {
+		calls++
+		if calls == 1 {
+			return "", errors.New("permission denied")
+		}
+		return readMock(t, "../../../tests/testdata/dmidecode-type17.txt"), nil
+	}
+	SetMemoryFetcher(fetch)
+	defer ResetFetchers()
+
+	if _, err := Default().MemoryDevices(); err == nil {
+		t.Fatal("first call must fail")
+	}
+	devs, err := Default().MemoryDevices()
+	if err != nil || len(devs) == 0 {
+		t.Fatalf("second call must succeed after recovery: devs=%d err=%v", len(devs), err)
+	}
+	callsBefore := calls
+	if _, err := Default().MemoryDevices(); err != nil || calls != callsBefore {
+		t.Errorf("success must cache: calls %d->%d err=%v", callsBefore, calls, err)
 	}
 }

@@ -53,7 +53,11 @@ func NewDetector(rules RuleConfig) *FaultDetector {
 //
 // Only component=="npu" metrics are evaluated (and any component listed in a
 // future rule set); other components are ignored so CPU/disk batches don't
-// waste cycles.
+// waste cycles. A batch that carries no NPU data at all is not a NPU
+// observation: Detect returns early, emitting nothing and leaving the
+// previous fault state untouched — otherwise every interleaved CPU/memory/
+// disk batch would emit false recovery events and wipe the active set,
+// making persistent faults flap.
 func (d *FaultDetector) Detect(metrics []collector.Metric) []FaultEvent {
 	// Group the relevant metrics by npu_id.
 	type devState struct {
@@ -67,12 +71,14 @@ func (d *FaultDetector) Detect(metrics []collector.Metric) []FaultEvent {
 		driverHealth *collector.Metric
 	}
 	devs := make(map[string]*devState)
+	sawNPU := false
 
 	for i := range metrics {
 		m := &metrics[i]
 		if m.Component != "npu" {
 			continue
 		}
+		sawNPU = true
 		npuID := m.Labels["npu_id"]
 		if npuID == "" {
 			continue
@@ -100,6 +106,13 @@ func (d *FaultDetector) Detect(metrics []collector.Metric) []FaultEvent {
 		case "driver_health":
 			st.driverHealth = m
 		}
+	}
+
+	// No NPU data in this batch: not a NPU observation. Guard BEFORE any
+	// state change — the recovery loop below iterates d.prev regardless of
+	// devs and would otherwise mark every active fault recovered.
+	if !sawNPU {
+		return nil
 	}
 
 	now := time.Now()

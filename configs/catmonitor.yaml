@@ -1,10 +1,5 @@
 # CATMonitor Configuration File
 
-server:
-  # Server type: auto | cpu_only | accelerated
-  # auto: detect GPU/NPU automatically
-  type: auto
-
 collectors:
   chassis:
     enabled: true
@@ -31,11 +26,6 @@ collectors:
 storage:
   data_dir: /var/lib/catmonitor/data
   max_file_age: 3d
-  rotation: daily
-
-health:
-  enabled: true
-  weight_scheme: auto
 
 # Explicit high-load diagnostics. The daemon and regular health evaluation
 # never start this feature; CLI/Web execution must be requested explicitly.

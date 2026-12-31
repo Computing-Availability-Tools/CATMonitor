@@ -2,6 +2,7 @@ package gpu
 
 import (
 	"os"
+	"os/exec"
 	"testing"
 	"time"
 
@@ -103,5 +104,39 @@ func TestRoundFloat(t *testing.T) {
 	}
 	if v := roundFloat(1545.0, 0); v != 1545 {
 		t.Errorf("expected 1545, got %.0f", v)
+	}
+}
+
+// A missing nvidia-smi binary (the machine has no NVIDIA hardware; the
+// tool ships with the driver) must be the EMPTY state, not an error.
+func TestCollectToolMissingIsEmpty(t *testing.T) {
+	nvidia_smi.SetFetcher(func() (string, error) {
+		return "", &exec.Error{Name: "nvidia-smi", Err: exec.ErrNotFound}
+	})
+	defer nvidia_smi.ResetFetcher()
+
+	c := New()
+	metrics, err := c.Collect()
+	if err != nil {
+		t.Fatalf("missing tool must be empty (nil, nil), got error: %v", err)
+	}
+	if len(metrics) != 0 {
+		t.Fatalf("missing tool must produce no metrics, got %d", len(metrics))
+	}
+}
+
+// A nvidia-smi that RAN and failed (driver down, GPU fallen out) must
+// surface as an error so the scheduler's run status reports error.
+func TestCollectToolFailureIsError(t *testing.T) {
+	nvidia_smi.SetFetcher(func() (string, error) {
+		return "nvidia-smi: couldn't communicate with the NVIDIA driver",
+			&exec.ExitError{ProcessState: &os.ProcessState{}}
+	})
+	defer nvidia_smi.ResetFetcher()
+
+	c := New()
+	metrics, err := c.Collect()
+	if err == nil {
+		t.Fatalf("tool-present failure must be an error, got %d metrics", len(metrics))
 	}
 }

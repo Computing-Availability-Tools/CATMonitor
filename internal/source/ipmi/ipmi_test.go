@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -137,6 +138,10 @@ func TestSDRCacheMissAfterTTL(t *testing.T) {
 	drainInflight(t)
 }
 
+// A real fetch failure (the tool ran but the BMC is unreachable) now
+// surfaces as an error — cached for one TTL so the collector does not
+// re-spawn ipmitool every cycle. Only a MISSING ipmitool binary stays the
+// graceful empty state (see TestSDRToolMissingIsEmpty).
 func TestSDRCachesFailure(t *testing.T) {
 	SetCacheTTL(1 * time.Hour)
 	defer SetCacheTTL(defaultCacheTTL)
@@ -148,14 +153,42 @@ func TestSDRCachesFailure(t *testing.T) {
 		return "", errTestFetch
 	}
 	defaultSrc.fetchSensorGet = nil
-	if _, err := Default().SDR(); err != nil {
-		t.Fatalf("failed SDR should return nil,nil (graceful), got err %v", err)
+	if _, err := Default().SDR(); err == nil {
+		t.Fatal("fetch failure must surface as an error, got nil")
 	}
-	if _, err := Default().SDR(); err != nil {
-		t.Fatalf("second SDR should not error, got %v", err)
+	if _, err := Default().SDR(); err == nil {
+		t.Fatal("second SDR must serve the cached error, got nil")
 	}
 	if calls != 1 {
 		t.Errorf("failed fetcher should be cached (1 call), got %d", calls)
+	}
+}
+
+// A missing ipmitool binary (exec.Error from LookPath — the machine has no
+// BMC) is the expected empty state: (nil, nil), cached for one TTL.
+func TestSDRToolMissingIsEmpty(t *testing.T) {
+	SetCacheTTL(1 * time.Hour)
+	defer SetCacheTTL(defaultCacheTTL)
+	defer ResetFetcher()
+
+	calls := 0
+	defaultSrc.fetchSDR = func() (string, error) {
+		calls++
+		return "", &exec.Error{Name: "ipmitool", Err: exec.ErrNotFound}
+	}
+	defaultSrc.fetchSensorGet = nil
+	sensors, err := Default().SDR()
+	if err != nil {
+		t.Fatalf("missing ipmitool must be empty (nil, nil), got error: %v", err)
+	}
+	if len(sensors) != 0 {
+		t.Fatalf("missing ipmitool must produce no sensors, got %d", len(sensors))
+	}
+	if _, err := Default().SDR(); err != nil {
+		t.Fatalf("second SDR must stay empty, got %v", err)
+	}
+	if calls != 1 {
+		t.Errorf("empty result should be cached (1 call), got %d", calls)
 	}
 }
 

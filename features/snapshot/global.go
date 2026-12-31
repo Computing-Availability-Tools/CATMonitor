@@ -119,6 +119,32 @@ func (w *GlobalWriter) SetStatusSource(fn func() map[string]collector.RunStatus)
 	w.mu.Unlock()
 }
 
+// collectorStatusMap builds the per-collector status map for health scoring:
+// collectors disabled by config are marked "disabled" (derived from the
+// registry metadata — the scheduler never runs them, so its RunStatuses has
+// no entry); enabled collectors carry the live run status (ok/empty/error).
+// A collector that has not ticked yet maps to "" (unknown → 未采集到).
+func (w *GlobalWriter) collectorStatusMap() map[string]string {
+	w.mu.Lock()
+	collectors, statusSrc := w.collectors, w.statusSrc
+	w.mu.Unlock()
+
+	out := make(map[string]string, len(collectors))
+	for _, c := range collectors {
+		if !c.Enabled {
+			out[c.Name] = health.StatusDisabled
+		}
+	}
+	if statusSrc != nil {
+		for name, st := range statusSrc() {
+			if _, disabled := out[name]; !disabled {
+				out[name] = st.Status
+			}
+		}
+	}
+	return out
+}
+
 // Run blocks until ctx is canceled, writing a global snapshot immediately and
 // then on every interval tick.
 func (w *GlobalWriter) Run(ctx context.Context) {
@@ -142,7 +168,7 @@ func (w *GlobalWriter) writeOnce() {
 		return
 	}
 	all := w.source.AllMetrics()
-	score := w.evaluator.Evaluate(all)
+	score := w.evaluator.EvaluateWithStatus(all, w.collectorStatusMap())
 
 	w.mu.Lock()
 	collectors := append([]CollectorInfo(nil), w.collectors...)

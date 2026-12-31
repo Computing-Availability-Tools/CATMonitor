@@ -206,7 +206,7 @@ const METRIC_DESCRIPTIONS = {
   max_freq: 'CPU 最大频率（硬件最高频率）',
   cpu_ce_errors: 'CPU 可纠正 ECC 错误数',
   cpu_uce_errors: 'CPU 不可纠正 ECC 错误数',
-  power: 'CPU 功率',
+  'cpu:power': 'CPU 功率',
   l1d_cache_size: 'L1d 缓存大小（数据缓存）',
   l1i_cache_size: 'L1i 缓存大小（指令缓存）',
   l2_cache_size: 'L2 缓存大小',
@@ -233,6 +233,7 @@ const METRIC_DESCRIPTIONS = {
   module_size: '内存条容量',
   module_info: '内存条静态信息（型号/速率/厂商/类型）',
   usage_detail: '内存明细（总量/已用/空闲/Buffers/Cached 等）',
+  'memory:power': '内存功耗',
   // Disk
   space_usage: '分区空间使用率',
   space_detail: '分区空间明细（总量/已用/可用）',
@@ -249,14 +250,21 @@ const METRIC_DESCRIPTIONS = {
   read_time_total: '读耗时总计（累计）',
   write_time_total: '写耗时总计（累计）',
   // GPU
-  utilization: 'GPU 使用率',
-  memory_usage: 'GPU 显存使用率',
+  'gpu:utilization': 'GPU 使用率',
+  'gpu:memory_usage': 'GPU 显存使用率',
   'gpu:temperature': 'GPU 温度',
-  power_draw: 'GPU 功耗',
-  fan_speed: '风扇转速',
-  ecc_errors: 'GPU ECC 错误数',
-  clock_frequency: 'GPU 时钟频率',
-  memory_detail: 'GPU 显存明细（已用/总量）',
+  'gpu:power_draw': 'GPU 功耗',
+  'gpu:fan_speed': 'GPU 风扇转速',
+  'gpu:ecc_errors': 'GPU ECC 错误数',
+  'gpu:clock_frequency': 'GPU 时钟频率',
+  'gpu:memory_detail': 'GPU 显存明细（已用/总量）',
+  // NPU (bare names shared with GPU/chassis are resolved via the
+  // component-qualified keys above and below; never the bare fallback)
+  'npu:utilization': 'NPU 整体利用率',
+  'npu:memory_usage': 'NPU 显存（HBM）使用率',
+  'npu:temperature': 'NPU 温度',
+  'npu:power_draw': 'NPU 整卡功耗',
+  'npu:fan_speed': 'NPU 风扇转速',
   // NPU
   health_status: 'NPU 健康状态码（OK/Warning/Alarm/Critical）',
   npu_num: 'NPU 设备数量',
@@ -388,6 +396,8 @@ const METRIC_DESCRIPTIONS = {
   inlet_temp: '进风口温度',
   outlet_temp: '出风口温度',
   fan_power: '风扇功耗',
+  'chassis:fan_speed': '风扇转速',
+  'chassis:power': '机箱功耗（整机总功耗）',
 };
 
 const NAV_ORDER = ['cpu', 'memory', 'disk', 'gpu', 'npu', 'network'];

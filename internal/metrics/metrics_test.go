@@ -51,6 +51,10 @@ func writeFile(t *testing.T, name, body string) string {
 }
 
 func TestInitAndSelectedDefault(t *testing.T) {
+	// The deployed default threshold is "medium" (config.Default presets
+	// it; catmonitor.yaml ships it) — Low diagnostics off at both gates.
+	t.Cleanup(resetState)
+	SetCollectionThreshold("medium")
 	p := writeFile(t, "metrics.yaml", cpuCatalogYAML)
 	if err := Init(p); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -78,6 +82,8 @@ func TestInitAndSelectedDefault(t *testing.T) {
 }
 
 func TestFilterDropsLowDiagnostic(t *testing.T) {
+	t.Cleanup(resetState)
+	SetCollectionThreshold("medium")
 	p := writeFile(t, "metrics.yaml", cpuCatalogYAML)
 	if err := Init(p); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -102,6 +108,8 @@ func TestFilterDropsLowDiagnostic(t *testing.T) {
 // TestModuleOverrideOptIn: a module yaml promotes a Low diagnostic metric to
 // Medium so it becomes selected (module-first).
 func TestModuleOverrideOptIn(t *testing.T) {
+	t.Cleanup(resetState)
+	SetCollectionThreshold("medium")
 	p := writeFile(t, "metrics.yaml", cpuCatalogYAML)
 	if err := Init(p); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -127,6 +135,8 @@ func TestModuleOverrideOptIn(t *testing.T) {
 
 // TestModuleOverrideOptOut: a module yaml demotes a High metric to Low to drop it.
 func TestModuleOverrideOptOut(t *testing.T) {
+	t.Cleanup(resetState)
+	SetCollectionThreshold("medium")
 	p := writeFile(t, "metrics.yaml", cpuCatalogYAML)
 	if err := Init(p); err != nil {
 		t.Fatalf("Init: %v", err)
@@ -282,5 +292,52 @@ func TestModuleOverrideAbsentFileNoop(t *testing.T) {
 	}
 	if Default().Selected("cpu", "user_time") {
 		t.Error("user_time should remain dropped (default) when override absent")
+	}
+}
+
+// External review 1.6: with the feature scope inactive, the two gates used
+// different rules — IsWanted honored min_priority, Selected hardcoded
+// High|Medium|Static. min_priority=high produced IsWanted(Medium)=false but
+// Selected(Medium)=true (collected-then-kept), and min_priority=low collected
+// Low metrics that the filter then discarded (wasted work). Both gates now
+// apply the same threshold rule.
+func TestUnscopedThresholdGatesAgree(t *testing.T) {
+	t.Cleanup(resetState)
+	if err := Init(writeFile(t, "metrics.yaml", cpuCatalogYAML)); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	// threshold × priority truth table: survive iff rank(prio) >= rank(threshold) || static.
+	for _, tc := range []struct {
+		threshold string
+	}{
+		{"low"}, {"medium"}, {"high"},
+	} {
+		SetCollectionThreshold(tc.threshold)
+		for _, mm := range []struct {
+			name string
+			rank int // 2=High 1=Medium 0=Low (from cpuCatalogYAML)
+			stat bool
+		}{
+			{"usage", 2, false}, {"temperature", 1, false}, {"user_time", 0, false}, {"model_info", 0, true},
+		} {
+			want := mm.rank >= priorityValue(tc.threshold) || mm.stat
+			if got := IsWanted("cpu", mm.name); got != want {
+				t.Errorf("threshold=%s IsWanted(%s)=%v want %v", tc.threshold, mm.name, got, want)
+			}
+			if got := Default().Selected("cpu", mm.name); got != want {
+				t.Errorf("threshold=%s Selected(%s)=%v want %v", tc.threshold, mm.name, got, want)
+			}
+		}
+	}
+}
+
+func priorityString(rank int) string {
+	switch rank {
+	case 2:
+		return "High"
+	case 1:
+		return "Medium"
+	default:
+		return "Low"
 	}
 }
