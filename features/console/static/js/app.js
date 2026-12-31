@@ -1,4 +1,140 @@
 /* CATMonitor Console — router + page assembly.
+app.start();
+  function buildAddGroupForm(onSave, onCancel, config) {
+    const form = ui.el("div", "config-form");
+    const fields = [
+      { id: "groupName", label: "分组名称", placeholder: "LLM-Train", required: true },
+      { id: "groupDesc", label: "描述", placeholder: "大模型训练集群", required: false },
+    ];
+    for (const f of fields) {
+      const wrap = ui.el("div", "form-field");
+      ui.append(wrap, ui.el("label", "form-label", f.label));
+      const input = ui.el("input", "form-input");
+      input.type = "text"; input.placeholder = f.placeholder; input.id = f.id;
+      if (f.required) input.required = true;
+      ui.append(wrap, input);
+      ui.append(form, wrap);
+    }
+    const selectedNodes = new Set();
+    const nodeCardSelections = {};
+    const nodesWrap = ui.el("div", "form-field");
+    const nodesLabel = ui.el("label", "form-label", `成员节点(已选 0 台)`);
+    ui.append(nodesWrap, nodesLabel);
+    const chipsWrap = ui.el("div", "form-field-chips");
+    const nodes = (config && config.nodes) || [];
+    if (nodes.length === 0) {
+      ui.append(chipsWrap, ui.el("span", "muted", "暂无可用节点,请先在节点页添加"));
+    } else {
+      for (const node of nodes) {
+        const chip = ui.el("button", "chip-toggle");
+        chip.type = "button";
+        chip.textContent = node.name;
+        chip.addEventListener("click", () => {
+          if (selectedNodes.has(node.name)) {
+            selectedNodes.delete(node.name);
+            delete nodeCardSelections[node.name];
+            chip.classList.remove("active");
+          } else {
+            selectedNodes.add(node.name);
+            nodeCardSelections[node.name] = new Set();
+            chip.classList.add("active");
+          }
+          nodesLabel.textContent = `成员节点(已选 ${selectedNodes.size} 台)`;
+          renderNodeCardRows();
+        });
+        ui.append(chipsWrap, chip);
+      }
+    }
+    ui.append(nodesWrap, chipsWrap);
+    ui.append(form, nodesWrap);
+    const cardRowsWrap = ui.el("div", "form-field");
+    ui.append(form, cardRowsWrap);
+    let cardRenderToken = 0;
+    const nodeCardCache = {};
+    async function fetchNodeCards(nodeName) {
+      if (nodeCardCache[nodeName]) return nodeCardCache[nodeName];
+      try {
+        const comp = await API.getJSON(`/api/v1/nodes/${encodeURIComponent(nodeName)}/components/npu`);
+        const ids = new Set();
+        for (const m of comp.metrics || []) {
+          const nid = (m.labels || {}).npu_id;
+          if (nid == null || nid === "") continue;
+          const cid = (m.labels || {}).chip_id;
+          ids.add(cid != null && cid !== "" ? `${nid}/${cid}` : String(nid));
+        }
+        const sorted = [...ids].sort((a, b) => {
+          const [na, ca] = a.split("/").map(Number);
+          const [nb, cb] = b.split("/").map(Number);
+          if (na !== nb) return na - nb;
+          return (ca || 0) - (cb || 0);
+        });
+        nodeCardCache[nodeName] = sorted;
+        return sorted;
+      } catch { nodeCardCache[nodeName] = null; return null; }
+    }
+    async function renderNodeCardRows() {
+      const token = ++cardRenderToken;
+      ui.clear(cardRowsWrap);
+      if (selectedNodes.size === 0) return;
+      const hint = ui.el("label", "form-label", "每台节点的卡(留空 = 该节点全部卡)");
+      ui.append(cardRowsWrap, hint);
+      for (const nodeName of selectedNodes) {
+        if (token !== cardRenderToken) return;
+        const row = ui.el("div", "node-card-row");
+        ui.append(row, ui.el("span", "node-card-label", nodeName + ":"));
+        const chips = ui.el("div", "form-field-chips");
+        ui.append(chips, ui.el("span", "muted", "获取卡信息..."));
+        ui.append(row, chips);
+        ui.append(cardRowsWrap, row);
+        const cards = await fetchNodeCards(nodeName);
+        if (token !== cardRenderToken) return;
+        ui.clear(chips);
+        if (!cards || cards.length === 0) {
+          ui.append(chips, ui.el("span", "muted", "无 NPU 数据"));
+        } else {
+          for (const cid of cards) {
+            const chip = ui.el("button", "chip-toggle");
+            chip.type = "button"; chip.textContent = cid;
+            chip.dataset.nodeName = nodeName; chip.dataset.cardId = cid;
+            if (nodeCardSelections[nodeName] && nodeCardSelections[nodeName].has(cid)) {
+              chip.classList.add("active");
+            }
+            chip.addEventListener("click", () => {
+              const sel = nodeCardSelections[nodeName] || (nodeCardSelections[nodeName] = new Set());
+              if (sel.has(cid)) { sel.delete(cid); chip.classList.remove("active"); }
+              else { sel.add(cid); chip.classList.add("active"); }
+            });
+            ui.append(chips, chip);
+          }
+        }
+      }
+    }
+    const actions = ui.el("div", "form-actions");
+    const submit = ui.el("button", "btn-primary", "确认添加");
+    submit.addEventListener("click", async () => {
+      const name = document.getElementById("groupName").value.trim();
+      const description = document.getElementById("groupDesc").value.trim();
+      const nodesList = [...selectedNodes];
+      const nodeCards = {};
+      for (const [nodeName, cards] of Object.entries(nodeCardSelections)) {
+        if (cards.size > 0) nodeCards[nodeName] = [...cards];
+      }
+      try {
+        const resp = await fetch("/api/v1/groups", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ name, description, nodes: nodesList, node_cards: Object.keys(nodeCards).length > 0 ? nodeCards : undefined }),
+        });
+        if (resp.ok) { onSave(); }
+        else { const b = await resp.json(); alert(`添加失败:${b.error || resp.statusText}`); }
+      } catch (e) { alert(`添加失败:${e.message}`); }
+    });
+    const cancel = ui.el("button", "btn-secondary", "取消");
+    cancel.addEventListener("click", onCancel);
+    ui.append(actions, submit, cancel);
+    ui.append(form, actions);
+    return form;
+  }
    Hash routes: #/ (overview), #/nodes (table), #/node/<name> (detail),
    #/events, #/settings. One shared 10s tick re-pulls the current page's
    data; charts update in place (uPlot setData). */
