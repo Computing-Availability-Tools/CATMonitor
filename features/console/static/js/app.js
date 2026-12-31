@@ -1057,12 +1057,17 @@ const app = (() => {
 
     async function loadComponentChart(area, snap, offline) {
       const component = state.component;
-      const intervalMs = (snap.intervals_ms || {})[component] || 3000;
+      const daemonIntervalMs = (snap.intervals_ms || {})[component] || 3000;
       if (offline) {
         ui.clear(area);
         ui.append(area, ui.banner("节点离线,部件指标不可按需加载", false));
         return;
       }
+
+      // The effective interval for TrendTracker data — the component API
+      // returns trend_interval_ms (history recorder's cadence); fall back
+      // to the daemon's interval for non-trend paths.
+      const effectiveIntervalMs = (comp) => (comp && comp.trend_interval_ms) || daemonIntervalMs;
 
       // 1) Render synchronously from the cached fetch — UNLESS the charts
       //    were preserved across the 10s re-render (they're already alive
@@ -1071,7 +1076,7 @@ const app = (() => {
       const cached = state.compCache[component];
       if (state.chartCtrls.length === 0) {
         if (cached) {
-          renderCharts(area, cached, intervalMs);
+          renderCharts(area, cached, effectiveIntervalMs(cached));
         } else {
           ui.clear(area);
           ui.append(area, ui.skeleton("chart"));
@@ -1121,7 +1126,7 @@ const app = (() => {
         // changed level selection (card dropped / reappeared) falls back to
         // a rebuild below.
         let fits = true;
-        const fresh = historyToSeries(comp, intervalMs);
+        const fresh = historyToSeries(comp, effectiveIntervalMs(comp));
         const nextByChart = state.chartCtrls.map((entry) => {
           const entries = fresh.filter((s) => s.baseKey === entry.key);
           const chartSeries = selectChartSeries(entries, state.filters[entry.key] || "all", ifaceStatus, component);
@@ -1139,7 +1144,7 @@ const app = (() => {
           return;
         }
       }
-      renderCharts(area, comp, intervalMs);
+      renderCharts(area, comp, effectiveIntervalMs(comp));
     }
 
     // Load history data (1h/24h/3d) from the history files and render

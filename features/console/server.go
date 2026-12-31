@@ -160,9 +160,24 @@ func (s *Server) handleComponent(w http.ResponseWriter, r *http.Request) {
 	// Replace the daemon's history (ring buffers from TrackedSeries) with
 	// console's own TrendTracker data. This makes console completely
 	// independent of the daemon's tracked-series definitions — web's
-	// series are never modified.
+	// series are never modified. The response includes trend_interval_ms
+	// (the history recorder's cadence) so the frontend can compute correct
+	// timestamps (the daemon's intervals_ms reflects its own collection
+	// cycle, not the trend data's actual granularity).
 	if s.trend != nil {
-		comp.History = buildHistoryFromTrends(component, s.trend.Query(name, component))
+		newHistory := buildHistoryFromTrends(component, s.trend.Query(name, component))
+		trendIntervalMs := 30000
+		if s.history != nil && s.history.Interval > 0 {
+			trendIntervalMs = int(s.history.Interval / time.Millisecond)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{
+			"component":         comp.Component,
+			"timestamp":         comp.Timestamp,
+			"metrics":           comp.Metrics,
+			"history":           newHistory,
+			"trend_interval_ms": trendIntervalMs,
+		})
+		return
 	}
 	writeJSON(w, http.StatusOK, comp)
 }
