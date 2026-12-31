@@ -152,7 +152,7 @@ func TestStoreOfflineAfterWindow(t *testing.T) {
 	store.UpdateNode("node-a", fixtureSnapshot(92, nil))
 
 	// Advance past offline_after with only one failure in between.
-	store.nowFn = func() time.Time { return base.Add(46 * time.Second) }
+	store.nowFn = func() time.Time { return base.Add(61 * time.Second) }
 	store.RecordFailure("node-a")
 
 	v, _ := store.reg.Get("node-a")

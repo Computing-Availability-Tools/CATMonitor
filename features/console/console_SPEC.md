@@ -108,7 +108,7 @@ daemon exporter(`:19320`)新增两个**只读**路由,直接回传 snapshot 文�
 
 ### 3.2 console 侧拉取
 
-- 轮询周期默认 15s(可 per-node 覆盖),HTTP 超时 5s,worker pool 并发上限 16;
+- 轮询周期默认 30s(可 per-node 覆盖),HTTP 超时 5s,worker pool 并发上限 16;
 - 线格式即 snapshot JSON 本体:console 用 `features/snapshot` 的既有类型反序列化,**宽容未知字段**(节点与 console 可独立升级,前向兼容)。
 
 ### 3.3 端口规划
@@ -143,9 +143,9 @@ daemon exporter(`:19320`)新增两个**只读**路由,直接回传 snapshot 文�
 listen: ":19324"                        # 监听地址(端口占用自动 +1)
 
 poll:
-  interval: 15s                         # 每节点默认轮询周期
+  interval: 30s                         # 每节点默认轮询周期
   timeout: 5s                           # 单次拉取 HTTP 超时
-  offline_after: 45s                    # 超此时长未成功拉取 → offline
+  offline_after: 60s                    # 超此时长未成功拉取 → offline
   max_concurrency: 16                   # worker pool 上限
 
 data_dir: /var/lib/catmonitor-console   # 事件 JSONL 目录
@@ -159,7 +159,7 @@ notify:
 nodes:                                  # 静态节点表
   - name: train-node-01
     addr: "10.0.0.11:19320"             # 节点 daemon exporter 地址
-    interval: 15s                       # 可选:覆盖默认轮询周期
+    interval: 30s                       # 可选:覆盖默认轮询周期
     labels:
       cluster: train-a
       room: "A1-03"

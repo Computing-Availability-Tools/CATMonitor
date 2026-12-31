@@ -27,11 +27,11 @@ func TestLoadConfigDefaults(t *testing.T) {
 	if cfg.Listen != defaultListen {
 		t.Errorf("Listen = %q, want %q", cfg.Listen, defaultListen)
 	}
-	if cfg.Poll.Interval != 15*time.Second {
-		t.Errorf("Interval = %s, want 15s", cfg.Poll.Interval)
+	if cfg.Poll.Interval != 30*time.Second {
+		t.Errorf("Interval = %s, want 30s", cfg.Poll.Interval)
 	}
-	if cfg.Poll.OfflineAfter != 45*time.Second {
-		t.Errorf("OfflineAfter = %s, want 45s", cfg.Poll.OfflineAfter)
+	if cfg.Poll.OfflineAfter != 60*time.Second {
+		t.Errorf("OfflineAfter = %s, want 60s", cfg.Poll.OfflineAfter)
 	}
 	if cfg.Poll.MaxConcurrency != 16 {
 		t.Errorf("MaxConcurrency = %d, want 16", cfg.Poll.MaxConcurrency)

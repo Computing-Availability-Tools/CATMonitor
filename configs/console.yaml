@@ -9,9 +9,9 @@ listen: ":19324"
 
 # 拉取轮询
 poll:
-  interval: 15s         # 每节点默认轮询周期
+  interval: 30s         # 每节点默认轮询周期
   timeout: 5s           # 单次拉取 HTTP 超时(须小于 interval)
-  offline_after: 45s    # 超过该时长未成功拉取 → 判定离线
+  offline_after: 60s    # 超过该时长未成功拉取 → 判定离线
   max_concurrency: 16   # 并发在途请求上限
 
 # 数据目录(告警事件 JSONL: events.jsonl)
@@ -59,7 +59,7 @@ groups:
 nodes:
   - name: train-node-01
     addr: "10.0.0.11:19320"
-    interval: 15s        # 可选:覆盖默认轮询周期
+    interval: 30s        # 可选:覆盖默认轮询周期
     web_url: "http://10.0.0.11:19322"   # 可选:该节点的 catmonitor-web
     labels:
       cluster: train-a
