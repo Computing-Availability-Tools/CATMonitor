@@ -555,6 +555,11 @@ table.data td.clickable { cursor: pointer; color: var(--accent); }
 /* Time range bar above the component charts (实时/1h/24h/3d). */
 .range-bar { margin-bottom: var(--sp-3); margin-top: var(--sp-2); }
 
+/* Node filter chips in the group comparison section. */
+.compare-node-bar { margin-bottom: var(--sp-3); margin-top: var(--sp-1); align-items: center; }
+.compare-node-bar .muted { font-size: var(--fs-12); white-space: nowrap; margin-right: var(--sp-1); }
+.compare-node-bar .form-field-chips { display: flex; gap: var(--sp-1); flex-wrap: wrap; }
+
 /* AI chat panel (floating dialog from sidebar). */
 .ai-chat-panel {
   position: fixed;

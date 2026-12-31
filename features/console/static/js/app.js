@@ -1738,11 +1738,11 @@ const app = (() => {
     const root = content();
     const state = {
       compareMetric: "npu_temperature",
-      compareDuration: "1h",
-      compareCardFilter: null,   // null = all cards, "2"/"5"... = specific card
-      compareCache: null,     // last fetched comparison data
-      compareChart: null,     // chart controller for in-place update
-      compareSectionEl: null, // DOM element for comparison section
+      compareDuration: "5m",
+      compareNodeFilter: new Set(),  // empty = all nodes
+      compareCache: null,
+      compareChart: null,
+      compareSectionEl: null,
     };
 
     const COMPARE_METRICS = [
@@ -1764,29 +1764,20 @@ const app = (() => {
         return;
       }
       render(g);
-      // Background-fetch comparison data, then update chart in place
       fetchCompareInBackground(g);
     }
 
     function render(g) {
-      // Preserve scroll position across the full re-render.
       const main = document.getElementById("main");
       const scrollTop = main ? main.scrollTop : 0;
-
-      if (state.compareChart) {
-        state.compareChart.destroy();
-        state.compareChart = null;
-      }
-
+      if (state.compareChart) { state.compareChart.destroy(); state.compareChart = null; }
       ui.clear(root);
 
-      // Header
       const header = ui.el("div", "detail-header");
       ui.append(header, ui.el("h2", null, g.name));
       if (g.description) ui.append(header, ui.el("span", "muted", g.description));
       root.appendChild(header);
 
-      // Group KPI cards
       const kpis = [
         { label: "在线节点", value: `${g.nodes_online}/${g.nodes_total}`, sub: g.nodes_total > 0 ? `比例 ${Math.round(g.nodes_online / g.nodes_total * 100)}%` : "" },
         { label: "平均健康分", value: g.avg_score == null ? "—" : Math.round(g.avg_score), crit: false },
@@ -1795,7 +1786,6 @@ const app = (() => {
       ];
       ui.append(root, ui.el("div", "section", "")).appendChild(ui.kpiRow(kpis));
 
-      // Member nodes (quick overview before the analysis section)
       const membersSection = ui.el("div", "section");
       ui.append(membersSection, sectionTitle("成员节点", `${g.member_nodes.length} 台`));
       if (g.member_nodes.length) {
@@ -1805,90 +1795,105 @@ const app = (() => {
       }
       root.appendChild(membersSection);
 
-      // Node comparison: analysis section, placed after the overview
-      // (KPI → member cards → comparison), same as node detail's
-      // (health → tables → charts).
       renderCompareSection(g, state.compareCache);
-
-      // Restore scroll position
       if (main) main.scrollTop = scrollTop;
+    }
+
+    // Group series by node and compute per-node average at each timestamp.
+    // The node_cards config is respected by the backend (only configured
+    // cards are returned), so the average covers exactly those cards.
+    function averageSeriesByNode(series, nodeFilter) {
+      const nodeGroups = {};
+      for (const s of series) {
+        const colon = s.label.lastIndexOf(":");
+        const nodeName = colon >= 0 ? s.label.slice(0, colon) : s.label;
+        if (nodeFilter && nodeFilter.size > 0 && !nodeFilter.has(nodeName)) continue;
+        if (!nodeGroups[nodeName]) nodeGroups[nodeName] = [];
+        nodeGroups[nodeName].push(s);
+      }
+      const result = [];
+      for (const [nodeName, nodeSeries] of Object.entries(nodeGroups)) {
+        const tsMap = new Map();
+        for (const s of nodeSeries) {
+          for (const p of s.points) {
+            if (!tsMap.has(p[0])) tsMap.set(p[0], []);
+            tsMap.get(p[0]).push(p[1]);
+          }
+        }
+        const avgPoints = [...tsMap.entries()]
+          .sort((a, b) => a[0] - b[0])
+          .map(([ts, values]) => [ts, values.reduce((a, b) => a + b, 0) / values.length]);
+        result.push({ label: `${nodeName}(平均)`, points: avgPoints });
+      }
+      return result;
     }
 
     function renderCompareSection(g, cachedData) {
       const section = ui.el("div", "section");
-      ui.append(section, sectionTitle("节点对比", "同一指标跨节点叠加"));
+      ui.append(section, sectionTitle("节点对比", "各节点多卡取平均值"));
 
-      // Controls
+      // Controls: metric + duration
       const controls = ui.el("div", "toolbar");
       const metricSel = document.createElement("select");
       metricSel.className = "chart-select";
       for (const m of COMPARE_METRICS) {
         const opt = document.createElement("option");
-        opt.value = m.key;
-        opt.textContent = m.label;
+        opt.value = m.key; opt.textContent = m.label;
         if (m.key === state.compareMetric) opt.selected = true;
         metricSel.appendChild(opt);
       }
       metricSel.addEventListener("change", () => {
         state.compareMetric = metricSel.value;
-        state.compareCache = null; // invalidate: different metric
-        state.compareChart = null;
+        state.compareCache = null; state.compareChart = null;
         refresh();
       });
 
       const durSel = document.createElement("select");
       durSel.className = "chart-select";
-      for (const d of [{ v: "1h", l: "最近 1h" }, { v: "24h", l: "最近 24h" }, { v: "72h", l: "最近 3d" }]) {
+      for (const d of [
+        { v: "5m", l: "最近 5分钟" }, { v: "10m", l: "最近 10分钟" },
+        { v: "30m", l: "最近 30分钟" }, { v: "60m", l: "最近 60分钟" },
+      ]) {
         const opt = document.createElement("option");
-        opt.value = d.v;
-        opt.textContent = d.l;
+        opt.value = d.v; opt.textContent = d.l;
         if (d.v === state.compareDuration) opt.selected = true;
         durSel.appendChild(opt);
       }
       durSel.addEventListener("change", () => {
         state.compareDuration = durSel.value;
-        state.compareCache = null; // invalidate: different duration
-        state.compareChart = null;
+        state.compareCache = null; state.compareChart = null;
         refresh();
       });
-
-      // Card filter dropdown: "全部" + unique card IDs from comparison data.
-      const cardSel = document.createElement("select");
-      cardSel.className = "chart-select";
-      const allCardsOpt = document.createElement("option");
-      allCardsOpt.value = "";
-      allCardsOpt.textContent = "全部卡";
-      if (!state.compareCardFilter) allCardsOpt.selected = true;
-      cardSel.appendChild(allCardsOpt);
-      if (cachedData && cachedData.series) {
-        const cardIDs = new Set();
-        for (const s of cachedData.series) {
-          const colon = s.label.lastIndexOf(":");
-          if (colon >= 0) cardIDs.add(s.label.slice(colon + 1));
-        }
-        for (const cid of [...cardIDs].sort((a, b) => parseInt(a) - parseInt(b))) {
-          const opt = document.createElement("option");
-          opt.value = cid;
-          opt.textContent = `卡 ${cid}`;
-          if (state.compareCardFilter === cid) opt.selected = true;
-          cardSel.appendChild(opt);
-        }
-      }
-      cardSel.addEventListener("change", () => {
-        state.compareCardFilter = cardSel.value || null;
-        // Remove the old comparison section before re-rendering to avoid
-        // a duplicate (old section left in DOM + new one appended).
-        if (state.compareSectionEl && state.compareSectionEl.isConnected) {
-          state.compareSectionEl.remove();
-        }
-        renderCompareSection(g, state.compareCache);
-        fetchCompareInBackground(g);
-      });
-
-      ui.append(controls, metricSel, durSel, cardSel);
+      ui.append(controls, metricSel, durSel);
       ui.append(section, controls);
 
-      // Render chart from cached data synchronously, or show skeleton
+      // Node filter chips (multi-select; empty = all)
+      const nodeChipsBar = ui.el("div", "toolbar compare-node-bar");
+      const nodeChips = ui.el("div", "form-field-chips");
+      const nodeChipsLabel = ui.el("span", "muted", "节点筛选: ");
+      for (const node of g.member_nodes) {
+        const chip = ui.el("button", "chip-toggle");
+        chip.type = "button"; chip.textContent = node.name;
+        // Default: all active (empty filter = show all)
+        if (state.compareNodeFilter.size === 0 || state.compareNodeFilter.has(node.name)) {
+          chip.classList.add("active");
+        }
+        chip.addEventListener("click", () => {
+          if (state.compareNodeFilter.has(node.name)) {
+            state.compareNodeFilter.delete(node.name);
+            chip.classList.remove("active");
+          } else {
+            state.compareNodeFilter.add(node.name);
+            chip.classList.add("active");
+          }
+          reRenderCompareChart(g);
+        });
+        ui.append(nodeChips, chip);
+      }
+      ui.append(nodeChipsBar, nodeChipsLabel, nodeChips);
+      ui.append(section, nodeChipsBar);
+
+      // Render chart from cached data synchronously
       if (cachedData && cachedData.series && cachedData.series.length > 0) {
         state.compareChart = renderCompareChart(section, cachedData);
       } else if (cachedData) {
@@ -1901,6 +1906,19 @@ const app = (() => {
       root.appendChild(section);
     }
 
+    function reRenderCompareChart(g) {
+      // Re-render just the chart within the existing section
+      if (state.compareSectionEl && state.compareSectionEl.isConnected) {
+        const shell = state.compareSectionEl.querySelector(".chart-shell");
+        if (shell) shell.remove();
+        const empty = state.compareSectionEl.querySelector(".empty-state");
+        if (empty) empty.remove();
+        if (state.compareCache && state.compareCache.series) {
+          state.compareChart = renderCompareChart(state.compareSectionEl, state.compareCache);
+        }
+      }
+    }
+
     async function fetchCompareInBackground(g) {
       const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
       if (!metricDef) return;
@@ -1908,31 +1926,12 @@ const app = (() => {
         const data = await API.getJSON(
           `/api/v1/groups/${encodeURIComponent(name)}/compare?component=${metricDef.component}&metric=${metricDef.metric}&duration=${state.compareDuration}`);
         state.compareCache = data;
-        // Update the chart in place if the section element is still in DOM
         if (state.compareSectionEl && state.compareSectionEl.isConnected) {
-          if (state.compareChart) {
-            // Apply the card filter before comparing counts and updating,
-            // so the setData path stays consistent with the rendered chart.
-            const filtered = state.compareCardFilter
-              ? data.series.filter((s) => {
-                  const colon = s.label.lastIndexOf(":");
-                  return colon >= 0 && s.label.slice(colon + 1) === state.compareCardFilter;
-                })
-              : data.series;
-            const uplotSeries = filtered.map((s) => ({
-              label: s.label,
-              points: s.points.map((p) => [p[0], p[1]]),
-            }));
-            if (uplotSeries.length === state.compareChart._seriesCount) {
-              state.compareChart.setData(uplotSeries);
-              return;
-            }
-          }
-          // Series count changed → full re-render of the section
+          // Full re-render (node filter or avg might change series count)
           render(g);
         }
       } catch (err) {
-        // silent: keep cached data, try again on next tick
+        // silent
       }
     }
 
@@ -1940,24 +1939,19 @@ const app = (() => {
       const metricDef = COMPARE_METRICS.find((m) => m.key === state.compareMetric);
       const shell = ui.el("div", "chart-shell");
       ui.append(section, shell);
-      // Apply card filter: null/"" = all, "2"/"5"... = that card only
-      const filtered = state.compareCardFilter
-        ? data.series.filter((s) => {
-            const colon = s.label.lastIndexOf(":");
-            return colon >= 0 && s.label.slice(colon + 1) === state.compareCardFilter;
-          })
-        : data.series;
-      const uplotSeries = filtered.map((s) => ({
+      // Average across all series per node, then filter by node selection.
+      const avgSeries = averageSeriesByNode(data.series, state.compareNodeFilter);
+      if (!avgSeries.length) return null;
+      const uplotSeries = avgSeries.map((s) => ({
         label: s.label,
-        points: s.points.map((p) => [p[0], p[1]]),
+        points: s.points,
       }));
-      if (!uplotSeries.length) return null;
       const spanSec = Math.max(...uplotSeries.flatMap((s) => s.points.map((p) => p[0]))) -
                       Math.min(...uplotSeries.flatMap((s) => s.points.map((p) => p[0])));
       const spanLabel = spanSec >= 3600 ? `约 ${Math.round(spanSec / 3600)} 小时` : `约 ${Math.round(spanSec / 60)} 分钟`;
       const ctrl = charts.renderChart(shell, {
         title: `${metricDef ? metricDef.label : ""} — 节点对比`,
-        sub: `${uplotSeries.length} 条序列${state.compareCardFilter ? ` · 卡 ${state.compareCardFilter}` : ""}`,
+        sub: `${uplotSeries.length} 台节点 · 各卡平均值`,
         range: spanLabel,
         series: uplotSeries,
       });
