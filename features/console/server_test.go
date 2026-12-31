@@ -135,7 +135,7 @@ func TestServerAPI(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("unknown node = %d, want 404", resp.StatusCode)
 	}
-	resp, err = client.Get(srv.URL + "/api/v1/nodes/BADNAME")
+	resp, err = client.Get(srv.URL + "/api/v1/nodes/BAD%20NAME") // space = invalid path char
 	if err != nil {
 		t.Fatal(err)
 	}

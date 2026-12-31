@@ -11,9 +11,10 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// nodePattern bounds node names to URL-safe identifiers: they appear as path
-// segments in the console API and UI, so they must never carry separators.
-var nodePattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+// nodePattern bounds node/group names to URL-safe identifiers: they appear
+// as path segments in the console API and UI. Uppercase allowed (group names
+// like "LLM-Train" are business labels, not hostnames).
+var nodePattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 const (
 	defaultListen         = ":19324"

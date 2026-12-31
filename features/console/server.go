@@ -16,7 +16,7 @@ import (
 
 // pathPattern bounds {name}/{component} path segments the same way the node
 // exporter does: plain lowercase identifiers, no traversal.
-var pathPattern = regexp.MustCompile(`^[a-z0-9_-]+$`)
+var pathPattern = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
 // componentProxyTimeout bounds the on-demand passthrough of per-component
 // snapshots for the node detail page.
