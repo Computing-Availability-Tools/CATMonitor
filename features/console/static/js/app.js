@@ -783,7 +783,7 @@ const app = (() => {
     // filters: per-chart device filter value (baseKey -> "all" | "c:<card>"
     // | "s:<card>.<chip>") — each chart filters independently.
     const state = { component: null, compCache: {}, historyCache: {}, chartCtrls: [], filters: {}, timeRange: "realtime", chartAreaEl: null, chartAreaFor: null };
-    const COMPONENTS = ["cpu", "memory", "disk", "gpu", "npu", "network", "chassis"];
+    const COMPONENTS = ["cpu", "memory", "disk", "npu", "gpu", "network", "chassis"];
 
     async function refresh() {
       let detail;
@@ -908,10 +908,17 @@ const app = (() => {
       ui.append(grid, panel, dedCard);
       root.appendChild(grid);
 
-      // Per-component scores.
+      // Per-component scores (sorted by fixed COMPONENTS order).
       const compRows = Object.entries(snap.health.components || {}).map(([comp, cs]) => ({
         component: comp, score: cs.score, max: cs.max, deductions: (cs.deductions || []).length,
-      }));
+      })).sort((a, b) => {
+        const ia = COMPONENTS.indexOf(a.component);
+        const ib = COMPONENTS.indexOf(b.component);
+        if (ia >= 0 && ib >= 0) return ia - ib;
+        if (ia >= 0) return -1;
+        if (ib >= 0) return 1;
+        return a.component.localeCompare(b.component);
+      });
       if (compRows.length) {
         const compSection = ui.el("div", "section");
         ui.append(compSection, sectionTitle("部件得分", "满分为各部件权重"));
@@ -940,7 +947,14 @@ const app = (() => {
           { key: "interval", label: "周期" },
           { key: "enabled", label: "启用", render: (v) => ui.el("span", v ? "badge ok" : "badge off", v ? "是" : "否") },
         ],
-        rows: snap.collectors,
+        rows: [...(snap.collectors || [])].sort((a, b) => {
+          const ia = COMPONENTS.indexOf(a.component);
+          const ib = COMPONENTS.indexOf(b.component);
+          if (ia >= 0 && ib >= 0) return ia - ib;
+          if (ia >= 0) return -1;
+          if (ib >= 0) return 1;
+          return a.component.localeCompare(b.component);
+        }),
       }));
       root.appendChild(collSection);
 
