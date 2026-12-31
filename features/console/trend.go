@@ -67,21 +67,28 @@ func NewTrendTracker(cap int, logger *slog.Logger) *TrendTracker {
 
 // Record ingests one component snapshot: extracts per-metric-per-device values
 // from the raw metrics array and appends to the corresponding ring buffers.
-// The key format mirrors the history file: "temperature:2/0" for NPU
-// (card/chip), "iops:sda" for disk, "throughput:eth0" for network, etc.
+// Same-key entries within one batch are deduplicated (max value wins) —
+// e.g. CPU temperature reported once per socket both map to the same key,
+// matching the daemon's TrackedSeries mode 1 (max across matching).
 func (t *TrendTracker) Record(nodeName, component string, metrics []RawMetric) {
 	now := time.Now().Unix()
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
+	batch := make(map[string]float64, len(metrics))
 	for _, m := range metrics {
 		key := t.seriesKey(nodeName, component, m)
+		if prev, ok := batch[key]; !ok || m.Value > prev {
+			batch[key] = m.Value
+		}
+	}
+	for key, v := range batch {
 		ring, ok := t.rings[key]
 		if !ok {
 			ring = newTrendRing(t.cap)
 			t.rings[key] = ring
 		}
-		ring.push(m.Value, now)
+		ring.push(v, now)
 	}
 }
 
